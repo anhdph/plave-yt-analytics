@@ -318,8 +318,15 @@ CREATE TABLE fact_channel (
 - No historical data before the pipeline's first run; velocity metrics only for videos published afterwards.
 - GitHub cron can be delayed or skipped; snapshots are not guaranteed every hour.
 - Power BI Desktop Import mode needs a manual Refresh; data in Supabase still accumulates automatically.
-- Supabase free tier: 500 MB. Expected growth well under 100 MB/year. Check size occasionally:
-  `SELECT pg_size_pretty(pg_database_size(current_database()));`
+- Supabase free tier: 500 MB. **Storage is the main long-term limit** (measured 2026-12-01, after 12 days):
+  - `fact_video` ~4,650 rows/day (old tier ~1,800 videos x 2 full runs + recent tier and Official M/V hourly),
+    ~190 bytes/row incl. indexes -> ~0.9 MB/day, **~320 MB/year**. Other tables are negligible (< 2 MB/year).
+  - Database was 22 MB (schema `plave` 12 MB + ~11 MB Supabase system objects).
+  - At this rate the 500 MB limit is reached around **Q2 2028** (~18 months after go-live), sooner during comebacks
+    (more recent-tier videos) and as the channel adds videos.
+  - Check monthly: `SELECT pg_size_pretty(pg_database_size(current_database()));` and act before ~400 MB.
+  - Options when needed (not implemented): downsample old snapshots (e.g. keep one per day for snapshots older than 90 days),
+    export old snapshots to CSV/Parquet and delete them, reduce old-tier full runs to once a day, or upgrade the plan.
 - Free projects pause after 1 week of inactivity (only a risk if the workflow stops running).
 
 ## 15. Key design decisions
@@ -333,6 +340,7 @@ CREATE TABLE fact_channel (
 | Playlist scan | Entire uploads playlist every hour; stats by tier | Catch new videos quickly, keep storage small |
 | Deleted/private videos | No flag; video stops getting snapshots | Keeps the model simple |
 | `is_view_drop` | false when no previous snapshot | Nothing to compare against |
+| Storage growth | Keep every snapshot for now; monitor monthly, downsample before ~400 MB | ~320 MB/year measured; 500 MB free tier lasts until ~Q2 2028 |
 | Count = 0 after > 0 | Carry the previous value forward + WARNING | API returns 0 for one snapshot; a fake 0 breaks DAX deltas |
 | Derived metrics | Computed in DAX, no SQL views | Single place for business logic |
 | Classification | Rules in `config.py` only | Change rules and reclassify without API calls |
