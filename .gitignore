@@ -1,11 +1,24 @@
+# Secrets (keep the template)
 .env
+.env.*
+!.env.example
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
 .venv/
 venv/
+
+# Tests / tooling
 .pytest_cache/
-data/.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# Editors / OS
 .vscode/
-*.egg-info/
-youtube_api_test.py
-channel_videos.csv
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
