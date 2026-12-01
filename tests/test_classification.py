@@ -110,6 +110,10 @@ STARTED = datetime(2026, 11, 17, 13, 0, tzinfo=timezone.utc)
         ("[LASSGO PLAVE] 파자마파티 #1 예고 🧸🎉 #LASSGO_PLAVE #PLAVE #플레이브 #shorts", 41, None, CLIP),
         ("PLAVE 'Star Trace' M/V (Performance Ver.) #PLAVE #플레이브", 51, None, S_PROMO),
         ("TAIPEI ARE YOU READY? 🔥 #PLAVE #BAMBY #EUNHO", 21, None, S_PROMO),
+        ("PLAVE x RIIZE 'Lowkey' MV #PLAVE #RIIZE @RIIZE_official", 42, None, S_PROMO),  # "MV" without slash
+        ("Lowkey I need your love right now ⊹₊♡🛸 #PLAVE #BAMBY #RIIZE #SHOT", 22, None, GENERAL),
+        ("🥳 플리 생일에 MV 천만 뷰 ❔ 완전 럭키 플레이브잖아 🍀 #PLAVE_LIVE #PLAVE #플레이브 #shorts", 61, None, CLIP),
+        ("PLAVE dance #mvp #PLAVE", 20, None, GENERAL),  # made-up: "mv" inside a word is not MV
         # The "#플레이브 PLAVE" signature is not a Shorts hashtag
         ("(ENG SUB) 노아의 15문 15답 숏 인터뷰🎙️｜#플레이브 PLAVE｜Noah's 15 Q&A", 48, None, OTHER),
         # --- NULL / empty title ---

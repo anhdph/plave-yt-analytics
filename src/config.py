@@ -130,6 +130,8 @@ SHORTS_PROMO_KEYWORDS = (
     "[behind]", "teaser", "highlight medley", "concept film", "mood film", "logo motion", "scheduler",
     "coming soon", "prologue", "epilogue", "track spoiler",
 )
+# "MV" written without the slash ("PLAVE x RIIZE 'Lowkey' MV"), as a whole word only.
+SHORTS_PROMO_RE = re.compile(r"(?<![a-z0-9])mv(?![a-z0-9])")
 
 # Premieres also have actualStartTime: a streamed video with one of these is not a Live.
 PREMIERE_KEYWORDS = (
@@ -199,7 +201,7 @@ def _is_shorts_clip(v: VideoInfo) -> bool:
 
 
 def _is_shorts_promo(v: VideoInfo) -> bool:
-    return _is_shorts(v) and v.has(*SHORTS_PROMO_KEYWORDS)
+    return _is_shorts(v) and (v.has(*SHORTS_PROMO_KEYWORDS) or bool(SHORTS_PROMO_RE.search(v.title)))
 
 
 def _is_pl_radio(v: VideoInfo) -> bool:
