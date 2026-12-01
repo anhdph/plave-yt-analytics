@@ -65,6 +65,9 @@ FULL_RUN_INTERVAL_HOURS = 12
 # --- Validation (SPEC section 8) -------------------------------------------------
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+# The API sometimes returns 0 for one snapshot (e.g. likeCount 32,601 -> 0 -> 32,656). For these fields,
+# 0 while the previous snapshot was > 0 is stored as the previous value, with a WARNING (docs/API_ISSUES.md #1).
+ZERO_GLITCH_FIELDS = ("view_count", "like_count", "comment_count")
 
 # --- Classification (SPEC section 7) ---------------------------------------------
 # IDs must match sql/02_seed_dim_date_category.sql. IDs 1-5 predate the 15-category scheme and

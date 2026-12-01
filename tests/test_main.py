@@ -129,7 +129,7 @@ class FakeDb:
     def get_known_videos(self):
         return dict(self.known)
 
-    def get_previous_views(self, ids, before):
+    def get_previous_stats(self, ids, before):
         return {}
 
     def load_snapshot(self, channel, videos, run_id=None):

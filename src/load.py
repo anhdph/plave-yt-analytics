@@ -152,26 +152,36 @@ class Database:
             return {r.video_id: KnownVideo(r.published_at, r.category_id) for r in rows}
         return self.run(fn)
 
-    def get_previous_views(self, video_ids: list[str], before: datetime) -> dict[str, int]:
-        """Latest view_count strictly before `before` (the current snapshot_ts), per video.
+    def get_previous_stats(self, video_ids: list[str], before: datetime) -> dict[str, dict[str, int | None]]:
+        """Latest non-NULL view/like/comment count strictly before `before` (the current snapshot_ts), per video.
 
         Strictly before, so re-running in the same hour compares against the previous hour,
-        not against the snapshot being overwritten.
+        not against the snapshot being overwritten. Each field is taken separately, so a NULL
+        (hidden likes) does not hide the last known value.
         """
         if not video_ids:
             return {}
 
-        def fn(conn: Connection) -> dict[str, int]:
+        def fn(conn: Connection) -> dict[str, dict[str, int | None]]:
             rows = conn.execute(
                 text("""
-                    SELECT DISTINCT ON (video_id) video_id, view_count
+                    SELECT video_id,
+                        (array_agg(view_count ORDER BY snapshot_ts DESC)
+                            FILTER (WHERE view_count IS NOT NULL))[1] AS view_count,
+                        (array_agg(like_count ORDER BY snapshot_ts DESC)
+                            FILTER (WHERE like_count IS NOT NULL))[1] AS like_count,
+                        (array_agg(comment_count ORDER BY snapshot_ts DESC)
+                            FILTER (WHERE comment_count IS NOT NULL))[1] AS comment_count
                     FROM plave.fact_video
-                    WHERE video_id = ANY(:ids) AND snapshot_ts < :before AND view_count IS NOT NULL
-                    ORDER BY video_id, snapshot_ts DESC
+                    WHERE video_id = ANY(:ids) AND snapshot_ts < :before
+                    GROUP BY video_id
                 """),
                 {"ids": list(video_ids), "before": before},
             )
-            return {r.video_id: r.view_count for r in rows}
+            return {
+                r.video_id: {"view_count": r.view_count, "like_count": r.like_count, "comment_count": r.comment_count}
+                for r in rows
+            }
         return self.run(fn)
 
     def count_rows(self, snapshot_ts: datetime | None = None) -> dict[str, int]:
@@ -233,7 +243,7 @@ def _smoke_test() -> None:
     fetched = client.get_videos(ids)
 
     db = Database()
-    previous = db.get_previous_views(ids, snap.snapshot_ts)
+    previous = db.get_previous_stats(ids, snap.snapshot_ts)
     channel_rows = transform.transform_channel(raw_channel, snap)
     video_rows = transform.transform_videos(fetched.videos, snap, previous)
 
@@ -241,7 +251,7 @@ def _smoke_test() -> None:
     stats = db.load_snapshot(channel_rows, video_rows)
     after = db.count_rows(snap.snapshot_ts)
 
-    print(f"\nUpserted: {stats}  (rows_failed={video_rows.rows_failed}, view_drops={video_rows.view_drops})")
+    print(f"\nUpserted: {stats}  (rows_failed={video_rows.rows_failed}, view_drops={video_rows.view_drops}, zero_glitches={video_rows.zero_glitches})")
     print(f"\n{'table':28}{'before':>10}{'after':>10}{'diff':>8}")
     for name in after:
         print(f"{name:28}{before[name]:>10}{after[name]:>10}{after[name] - before[name]:>+8}")

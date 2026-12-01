@@ -136,10 +136,13 @@ def run_pipeline(
         fetched = client.get_videos(to_fetch)
         stats.videos_fetched = len(fetched.videos)
 
-        previous = db.get_previous_views([v["video_id"] for v in fetched.videos], snap.snapshot_ts)
+        previous = db.get_previous_stats([v["video_id"] for v in fetched.videos], snap.snapshot_ts)
         channel_rows = transform.transform_channel(raw_channel, snap)
         video_rows = transform.transform_videos(fetched.videos, snap, previous)
         stats.rows_failed = video_rows.rows_failed + (channel_rows is None)
+        if video_rows.zero_glitches:
+            log.warning("%d counts were 0 from the API and replaced by the previous snapshot (docs/API_ISSUES.md)",
+                        video_rows.zero_glitches)
 
         loaded = db.load_snapshot(channel_rows, video_rows, run_id=run_id)
         stats.rows_inserted = loaded.fact_rows

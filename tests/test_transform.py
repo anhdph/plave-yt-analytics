@@ -76,7 +76,7 @@ def test_is_recent_boundary():
 # --- Videos -----------------------------------------------------------------------
 
 def test_valid_video_builds_dim_and_fact():
-    out = transform_videos([_video()], SNAP, previous_views={})
+    out = transform_videos([_video()], SNAP, previous_stats={})
     assert out.rows_failed == 0
     dim, fact = out.dims[0], out.facts[0]
     assert dim["category_id"] == config.CATEGORY_OFFICIAL_MV
@@ -133,7 +133,7 @@ def test_null_title_or_published_at_is_skipped():
 
 def test_null_view_count_warns_but_keeps(caplog):
     with caplog.at_level(logging.WARNING):
-        out = transform_videos([_video(view_count=None)], SNAP, {"YXCYFujG2iU": 500})
+        out = transform_videos([_video(view_count=None)], SNAP, {"YXCYFujG2iU": {"view_count": 500}})
     assert out.rows_failed == 0
     assert out.facts[0]["view_count"] is None
     assert out.facts[0]["is_view_drop"] is False
@@ -142,7 +142,7 @@ def test_null_view_count_warns_but_keeps(caplog):
 
 def test_view_drop_flagged_and_kept(caplog):
     with caplog.at_level(logging.WARNING):
-        out = transform_videos([_video(view_count=900)], SNAP, {"YXCYFujG2iU": 1000})
+        out = transform_videos([_video(view_count=900)], SNAP, {"YXCYFujG2iU": {"view_count": 1000}})
     assert out.facts[0]["is_view_drop"] is True
     assert out.view_drops == 1
     assert "dropped 1000 -> 900" in caplog.text
@@ -152,9 +152,47 @@ def test_no_drop_when_equal_higher_or_no_previous():
     rows = [_video(video_id="aaaaaaaaaaa", view_count=1000),
             _video(video_id="bbbbbbbbbbb", view_count=1001),
             _video(video_id="ccccccccccc", view_count=5)]
-    out = transform_videos(rows, SNAP, {"aaaaaaaaaaa": 1000, "bbbbbbbbbbb": 1000})
+    out = transform_videos(rows, SNAP, {"aaaaaaaaaaa": {"view_count": 1000}, "bbbbbbbbbbb": {"view_count": 1000}})
     assert [f["is_view_drop"] for f in out.facts] == [False, False, False]
 
+
+
+# --- Zero glitch (docs/API_ISSUES.md #1) ---------------------------------------------
+
+def test_zero_like_after_positive_carries_previous_forward(caplog):
+    prev = {"YXCYFujG2iU": {"view_count": 1000, "like_count": 32601, "comment_count": 50}}
+    with caplog.at_level(logging.WARNING):
+        out = transform_videos([_video(like_count=0)], SNAP, prev)
+    assert out.facts[0]["like_count"] == 32601
+    assert out.zero_glitches == 1
+    assert out.rows_failed == 0
+    assert "like_count = 0 from API, previous 32601" in caplog.text
+
+
+def test_zero_view_and_comment_carried_forward_and_not_a_view_drop():
+    prev = {"YXCYFujG2iU": {"view_count": 5000, "like_count": 100, "comment_count": 7}}
+    out = transform_videos([_video(view_count=0, comment_count=0)], SNAP, prev)
+    fact = out.facts[0]
+    assert (fact["view_count"], fact["comment_count"]) == (5000, 7)
+    assert fact["is_view_drop"] is False
+    assert out.view_drops == 0
+    assert out.zero_glitches == 2
+
+
+def test_real_zero_kept_when_previous_is_zero_or_missing():
+    rows = [_video(video_id="aaaaaaaaaaa", like_count=0, comment_count=0),
+            _video(video_id="bbbbbbbbbbb", like_count=0, comment_count=0)]
+    prev = {"aaaaaaaaaaa": {"view_count": 1000, "like_count": 0, "comment_count": None}}
+    out = transform_videos(rows, SNAP, prev)
+    assert [(f["like_count"], f["comment_count"]) for f in out.facts] == [(0, 0), (0, 0)]
+    assert out.zero_glitches == 0
+
+
+def test_null_counts_not_replaced():
+    prev = {"YXCYFujG2iU": {"view_count": 1000, "like_count": 100, "comment_count": 5}}
+    out = transform_videos([_video(like_count=None, comment_count=None)], SNAP, prev)
+    assert (out.facts[0]["like_count"], out.facts[0]["comment_count"]) == (None, None)
+    assert out.zero_glitches == 0
 
 # --- Channel ----------------------------------------------------------------------
 

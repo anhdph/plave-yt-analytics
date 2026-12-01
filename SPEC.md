@@ -36,7 +36,10 @@ plave-yt-analytics/
 │   ├── 01_ddl.sql
 │   ├── 02_seed_dim_date_category.sql
 │   ├── 03_roles.sql       # read-only role for Power BI
-│   └── 04_category_v2.sql # migrate dim_category from 5 to 15 categories
+│   ├── 04_category_v2.sql # migrate dim_category from 5 to 15 categories
+│   └── 05_fix_zero_glitch.sql # one-off repair of API zero glitches (docs/API_ISSUES.md #1)
+├── docs/
+│   └── API_ISSUES.md      # known YouTube API / scheduler issues and workarounds
 ├── tests/
 │   └── test_classification.py
 ├── requirements.txt
@@ -131,6 +134,9 @@ because playlists cover less than half of the videos and are updated late.
 - Unexpected NULLs (title, publishedAt, viewCount) -> log WARNING. like/comment NULL is expected and allowed.
 - View count lower than the previous snapshot of the same video: log WARNING, keep the row, set `is_view_drop = true`.
   No previous snapshot -> `is_view_drop = false`.
+- API zero glitch: `view_count`, `like_count` or `comment_count` = 0 while the latest earlier non-NULL value of the same video
+  is > 0 -> store that earlier value, log WARNING (`config.ZERO_GLITCH_FIELDS`). Done before `is_view_drop`. NULL is never replaced.
+  Known API issues and their workarounds are logged in `docs/API_ISSUES.md`.
 
 ## 9. Error handling & retry
 - Network errors, timeouts, HTTP 5xx from YouTube: retry up to 5 times with exponential backoff (tenacity, e.g. 2s, 4s, 8s... with jitter).
@@ -327,6 +333,7 @@ CREATE TABLE fact_channel (
 | Playlist scan | Entire uploads playlist every hour; stats by tier | Catch new videos quickly, keep storage small |
 | Deleted/private videos | No flag; video stops getting snapshots | Keeps the model simple |
 | `is_view_drop` | false when no previous snapshot | Nothing to compare against |
+| Count = 0 after > 0 | Carry the previous value forward + WARNING | API returns 0 for one snapshot; a fake 0 breaks DAX deltas |
 | Derived metrics | Computed in DAX, no SQL views | Single place for business logic |
 | Classification | Rules in `config.py` only | Change rules and reclassify without API calls |
 | Retry | Retry transient errors only; never retry quota/auth errors | Retrying a non-transient error cannot succeed |

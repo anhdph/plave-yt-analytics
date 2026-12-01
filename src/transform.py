@@ -127,6 +127,7 @@ class VideoRows:
     facts: list[dict[str, Any]] = field(default_factory=list)
     rows_failed: int = 0
     view_drops: int = 0
+    zero_glitches: int = 0  # counts replaced by the previous value (config.ZERO_GLITCH_FIELDS)
 
 
 def transform_channel(raw: Mapping[str, Any], snap: SnapshotTime) -> ChannelRows | None:
@@ -152,11 +153,12 @@ def transform_channel(raw: Mapping[str, Any], snap: SnapshotTime) -> ChannelRows
 def transform_videos(
     raw_videos: list[Mapping[str, Any]],
     snap: SnapshotTime,
-    previous_views: Mapping[str, int],
+    previous_stats: Mapping[str, Mapping[str, int | None]],
 ) -> VideoRows:
     """Validate, classify and split into dim_video / fact_video rows.
 
-    previous_views: latest stored view_count per video_id (from fact_video), used for is_view_drop.
+    previous_stats: per video_id, the latest stored non-NULL view/like/comment count (from fact_video).
+    Used to repair API zero glitches and for is_view_drop.
     """
     out = VideoRows()
     for v in raw_videos:
@@ -184,8 +186,19 @@ def transform_videos(
             ),
         })
 
-        previous = previous_views.get(video_id)
-        views = v["view_count"]
+        prev_stats = previous_stats.get(video_id) or {}
+        counts = {name: v[name] for name in config.ZERO_GLITCH_FIELDS}
+        for name in config.ZERO_GLITCH_FIELDS:
+            prev = prev_stats.get(name)
+            if counts[name] == 0 and prev is not None and prev > 0:
+                log.warning("video %s: %s = 0 from API, previous %d; carrying the previous value forward",
+                            video_id, name, prev)
+                counts[name] = prev
+                out.zero_glitches += 1
+
+        # After the zero-glitch repair, so a glitch 0 is not counted as a view drop.
+        previous = prev_stats.get("view_count")
+        views = counts["view_count"]
         is_view_drop = previous is not None and views is not None and views < previous
         if is_view_drop:
             log.warning("video %s: view_count dropped %d -> %d", video_id, previous, views)
@@ -199,8 +212,8 @@ def transform_videos(
             "fetched_at": v["fetched_at"],
             "tier": "recent" if is_recent(v["published_at"], snap.snapshot_ts) else "old",
             "view_count": views,
-            "like_count": v["like_count"],
-            "comment_count": v["comment_count"],
+            "like_count": counts["like_count"],
+            "comment_count": counts["comment_count"],
             "concurrent_viewers": v["concurrent_viewers"],
             "is_view_drop": is_view_drop,
         })
