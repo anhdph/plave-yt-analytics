@@ -6,7 +6,7 @@ This is a portfolio project: the pipeline must run automatically 24/7 (even when
 
 ## 2. Tech stack
 - Language: Python 3.11+
-- Libraries: google-api-python-client, SQLAlchemy 2.x + psycopg 3 (`psycopg[binary]`), pandas, python-dotenv, tenacity (retry), pytest
+- Libraries: google-api-python-client, httplib2, SQLAlchemy 2.x + psycopg 3 (`psycopg[binary]`), pandas, python-dotenv, tenacity (retry), pytest
 - DB management tool: DBeaver
 - Database: Supabase (PostgreSQL, free tier), SSL required
   - Free tier (checked Nov 2026): 500 MB database size, project paused after 1 week of inactivity, max 2 active projects.
@@ -41,7 +41,14 @@ plave-yt-analytics/
 ├── docs/
 │   └── API_ISSUES.md      # known YouTube API / scheduler issues and workarounds
 ├── tests/
-│   └── test_classification.py
+│   ├── test_classification.py
+│   ├── test_extract.py
+│   ├── test_transform.py
+│   ├── test_logger.py
+│   ├── test_reclassify.py
+│   ├── test_main.py
+│   └── check_db_connection.py # manual Supabase connection check, not collected by pytest
+├── pytest.ini
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore
@@ -50,10 +57,14 @@ plave-yt-analytics/
 
 ## 4. Data extraction (public data only)
 - The YouTube Analytics API is not available (I do not own the channel): no watch time, CTR, or retention.
-- Use: `channels.list`, `playlistItems.list` (uploads playlist: `UC...` -> `UU...`), `videos.list` (batch up to 50 IDs per call).
+- Use: `channels.list`, `playlistItems.list`, `videos.list` (batch up to 50 IDs per call).
+  - Uploads playlist ID: read `contentDetails.relatedPlaylists.uploads` from `channels.list`; fall back to `UC...` -> `UU...` if it is missing.
 - AVOID `search.list` (100 quota units per call).
-- Parts: `snippet`, `statistics`, `contentDetails`, `liveStreamingDetails`.
-- Channel: subscriberCount (rounded by YouTube; NULL if hidden), viewCount, videoCount.
+- Parts:
+  - `channels.list`: `snippet`, `statistics`, `contentDetails`.
+  - `videos.list`: `snippet`, `statistics`, `contentDetails`, `liveStreamingDetails`.
+- Channel: title, customUrl, publishedAt, uploads playlist ID (stored in `dim_channel`);
+  subscriberCount (rounded by YouTube; NULL if hidden), viewCount, videoCount.
 - Video: title, publishedAt, duration (ISO 8601 -> seconds), tags, categoryId, liveBroadcastContent, viewCount, likeCount, commentCount,
   liveStreamingDetails.actualStartTime / actualEndTime / concurrentViewers.
 - NULL handling: if comments are disabled or likes are hidden, store NULL, not 0.
@@ -61,8 +72,9 @@ plave-yt-analytics/
   (title edits, and `publishedAt` changes after a Premiere goes live).
 
 ### Quota estimate (10,000 units/day free)
-Each list call = 1 unit. With N videos on the channel and R recent videos:
-- Hourly run: 1 (channel) + ceil(N/50) (playlist) + ceil((R+M)/50) (stats; M = Official M/V older than 30 days)
+Each list call = 1 unit; retried calls count again. With N videos on the channel and R recent videos:
+- Hourly run: 1 (channel) + ceil(N/50) (playlist) + ceil((R+M+new)/50) (stats; M = Official M/V older than 30 days,
+  new = videos not yet in `dim_video`, usually 0)
 - Full run fetches all N videos: ceil(N/50) for stats instead.
 - Example (Nov 2026) N = 1,837, R = 35, M = 17: 40 units/hour, 75 for a full run -> ~1,030 units/day. Quota is not a concern.
 
@@ -73,11 +85,13 @@ Timezone of reference: **Asia/Ho_Chi_Minh (UTC+7)**. GitHub cron runs in UTC.
   1. Fetch channel stats.
   2. Scan the **entire** uploads playlist (all pages) to get the full list of video IDs; IDs not yet in `dim_video` are new videos.
   3. Fetch stats + metadata for the **recent tier**: videos with `published_at` within 30 days of `snapshot_ts`, plus all new videos.
+     Scheduled Premieres (`published_at` in the future) count as recent, so they are tracked hourly before they go live.
   4. Also fetch every **Official M/V** whatever its age (`ALWAYS_FETCH_CATEGORIES` in config.py, using `dim_video.category_id`).
      `fact_video.tier` still depends on age only, so an old M/V has hourly snapshots with `tier = 'old'`.
 - **Full run:** also fetch the rest of the **old tier** (all videos with `published_at` older than 30 days).
   - Rule: run the old tier if there is no successful full run in `run_log`, or if
     `snapshot_ts - (latest snapshot_ts of a successful full run) >= 12 hours`.
+  - Only `status = 'success'` counts: a full run that ends `partial` (a failed batch) or `failed` does not, so the next run is full again.
   - This self-heals when GitHub delays or skips a run (no dependency on hitting exactly 00:00/12:00).
   - The first ever run is automatically a full run (backfill).
 - Videos move from the recent tier to the old tier automatically.
@@ -97,11 +111,11 @@ because playlists cover less than half of the videos and are updated late.
 
 | Category | Definition |
 |---|---|
-| Official M/V | As the PLAVE OFFICIAL M/V playlist: M/V, Special Video, Official Lyric Video, duration > 120s; not Performance Ver. |
+| Official M/V | As the PLAVE OFFICIAL M/V playlist: M/V, or a title ending in Special Video / Official Lyric Video, duration > 120s; not Performance Ver.; not the '여섯 번째 여름' Special Video (not in the playlist) |
 | Cover | `[COVER]`, `[From. PLAVE]`, songs of `[PLAVE BIRTHDAY GIFT]` (not the member playlists, not short cuts) |
 | Official Audio | Title contains "Official Audio" |
 | Performance | Own-channel videos of PLAVE STAGE CLIP, M/V (Performance Ver.), Dance Practice / Vertical Dance |
-| Live | Streamed (actualStartTime, or live / upcoming), not a Premiere and not PL:RADIO |
+| Live | Streamed (actualStartTime, or live / upcoming), not a Premiere and not PL:RADIO; also full lives re-uploaded as normal videos ("라이브 풀버전") |
 | PL:RADIO | "PL:RADIO with DJ" |
 | LASSGO PLAVE | `[LASSGO PLAVE]` episodes and full cams |
 | PL:SENT | `[플레젠트]` / "PL:SENT" |
@@ -109,7 +123,7 @@ because playlists cover less than half of the videos and are updated late.
 | Behind | As the PLAVE Behind playlist: `[BEHIND]`, `[SPECIAL]`, "Recording Behind" |
 | Promo | Teaser, highlight medley, concept / mood film, scheduler, ID clip, prologue, epilogue, etc. |
 | Other | Greetings, reactions, fanchant guides, playlists, interviews, A to T : JAPAN, PUBG, everything else |
-| Shorts - Clip | Shorts cut from shows: `#PLAVE_LIVE`, `#PL_RADIO`, `#LASSGO_PLAVE`, `#AtoT_JAPAN` |
+| Shorts - Clip | Shorts cut from shows: `#PLAVE_LIVE`, `#PL_RADIO`, `#LASSGO_PLAVE`, `#AtoT_JAPAN`, or title tags `[LASSGO PLAVE]`, `[PL:RADIO]`, `[A to T` |
 | Shorts - Promo | Shorts about releases, albums and tours |
 | Shorts - General | All other Shorts |
 
@@ -118,7 +132,8 @@ because playlists cover less than half of the videos and are updated late.
   Official M/V, Official Audio, Highlight (any "highlight"), Cover, then Other. `dim_category.priority` mirrors this order
   (first rule of each category, Other last).
 - Shorts: not streamed, 0 < duration <= 180s, title has a real hashtag. `#1`, `#2` (episode numbers) and the
-  `｜#플레이브 PLAVE` signature are not hashtags; `｜#플레이브 #PLAVE` and `[COVER]` titles are Shorts only up to 60s.
+  `｜#플레이브 PLAVE` signature are not hashtags; `｜#플레이브 #PLAVE` titles are Shorts only up to 60s.
+  `[COVER]` titles up to 60s are Shorts even without a hashtag (short cuts of a cover).
 - Premieres also have actualStartTime: a streamed video with a release or series keyword is not Live.
 - Rules, keywords and thresholds live in `config.py` only.
 - Raw fields (title, duration_sec, actual_start_time, live_broadcast_content) are stored alongside `category_id`, so
@@ -131,9 +146,12 @@ because playlists cover less than half of the videos and are updated late.
 ## 8. Validation
 - IDs: video `^[A-Za-z0-9_-]{11}$`, channel `^UC[A-Za-z0-9_-]{22}$`. Invalid -> skip row, count in `rows_failed`, log WARNING.
 - Negative counts -> skip row, count in `rows_failed`.
-- Unexpected NULLs (title, publishedAt, viewCount) -> log WARNING. like/comment NULL is expected and allowed.
-- View count lower than the previous snapshot of the same video: log WARNING, keep the row, set `is_view_drop = true`.
-  No previous snapshot -> `is_view_drop = false`.
+- NULLs in NOT NULL columns -> skip row, count in `rows_failed`, log WARNING:
+  video title / publishedAt (`dim_video`), channel title / uploads playlist ID (`dim_channel`).
+- Unexpected NULL viewCount (video or channel) -> log WARNING, keep the row.
+  like/comment NULL and channel subscriberCount NULL (hidden) are expected and allowed.
+- View count lower than the latest earlier non-NULL view count of the same video: log WARNING, keep the row,
+  set `is_view_drop = true`. No earlier non-NULL value -> `is_view_drop = false`.
 - API zero glitch: `view_count`, `like_count` or `comment_count` = 0 while the latest earlier non-NULL value of the same video
   is > 0 -> store that earlier value, log WARNING (`config.ZERO_GLITCH_FIELDS`). Done before `is_view_drop`. NULL is never replaced.
   Known API issues and their workarounds are logged in `docs/API_ISSUES.md`.
@@ -143,6 +161,13 @@ because playlists cover less than half of the videos and are updated late.
 - `quotaExceeded`, invalid API key, other 4xx: do NOT retry. Stop, mark the run `failed`, write the error to `run_log`, exit non-zero (GitHub emails on failure).
 - Database connection errors: retry up to 3 times (covers a database waking up).
 - A failure on one video batch should not lose the others: load what succeeded, mark the run `partial`.
+  Only `videos.list` batches are skipped this way: if `channels.list` or `playlistItems.list` still fails after the retries,
+  the run is `failed` (without them the videos to fetch are unknown).
+- Exit code: `failed` -> non-zero; `success` and `partial` -> 0, so GitHub does not email on `partial` (check `run_log`).
+- Database unreachable at start (after the retries): no `run_log` row can be written; the error is only in the
+  GitHub Actions log, and the job exits non-zero.
+- A run killed mid-way (e.g. the 15-minute job timeout) leaves a `running` row; the next run marks `running` rows
+  older than 60 minutes as `failed` (`config.STALE_RUN_AFTER_MIN`).
 
 ## 10. Database schema (PostgreSQL, schema `plave`)
 All tables live in schema `plave`, not `public` (Supabase auto-exposes `public` over its REST API).
@@ -249,8 +274,12 @@ CREATE TABLE fact_channel (
 - Fact metrics are CUMULATIVE. Deltas are computed in DAX (Power BI), never stored.
 - Upserts use `INSERT ... ON CONFLICT (...) DO UPDATE` (idempotent):
   - `dim_video` / `dim_channel`: update all metadata columns + `updated_at`, keep `first_seen_at`.
-  - `fact_*`: on the same `(id, snapshot_ts)`, overwrite metrics, `fetched_at`, `run_id`.
-- `is_view_drop` is computed before insert by comparing with the latest snapshot of the same video where `snapshot_ts < current snapshot_ts`.
+    The row is only rewritten when a metadata column actually changed (`IS DISTINCT FROM`), so `updated_at` means
+    "metadata last changed", not "last seen".
+  - `fact_*`: on the same `(id, snapshot_ts)`, overwrite every non-key column (metrics, `fetched_at`, `run_id`,
+    `snapshot_ts_local`, `date_key`, and for `fact_video` also `tier`, `concurrent_viewers`, `is_view_drop`).
+- `is_view_drop` is computed before insert by comparing with the latest earlier non-NULL view count of the same video
+  (`snapshot_ts < current snapshot_ts`), after the zero-glitch repair (section 8).
 
 ### Seed (02_seed_dim_date_category.sql)
 - `dim_category`: the 15 categories of section 7; IDs and names mirrored in `config.py`. IDs 1-5 are kept from the first
@@ -264,35 +293,51 @@ CREATE TABLE fact_channel (
 ## 11. GitHub Actions
 ### pipeline.yml
 - Triggers: `schedule: cron '17 * * * *'` (minute 17, avoids the busy top of the hour) + `workflow_dispatch`.
+- Main trigger (since 2026-11-21): cron-job.org calls the `workflow_dispatch` API every hour at :17, because GitHub drops
+  many `schedule` events (docs/API_ISSUES.md #4). The `schedule` trigger is kept as a backup. When both fire in the same
+  hour, the second run overwrites the same `snapshot_ts` (idempotent), costing only ~40 extra quota units.
+  The GitHub token lives in cron-job.org only, never in the repo; if it expires, hourly runs fall back to the unreliable `schedule`.
+- `permissions: contents: read`.
 - `concurrency: { group: pipeline, cancel-in-progress: false }` so two runs never overlap.
 - `timeout-minutes: 15`.
 - Steps: checkout -> setup-python 3.11 with pip cache -> `pip install -r requirements.txt` -> `python src/main.py`.
 - Secrets passed as env vars. Never print them.
 ### keepalive.yml
 - GitHub disables scheduled workflows after 60 days without repo activity. A monthly scheduled job keeps the repo active
-  (e.g. an empty commit pushed with `GITHUB_TOKEN` and `permissions: contents: write`). Verify it works at the first month.
+  (an empty commit pushed with `GITHUB_TOKEN` and `permissions: contents: write`).
+- Triggers: `schedule: cron '0 3 1 * *'` (03:00 UTC on the 1st of every month) + `workflow_dispatch`. `timeout-minutes: 5`.
+- Verified 2026-12-01: commit "chore: keepalive 2026-12-01" by github-actions[bot] (ran ~17h late, but ran).
 - Chain of risk to document: cron disabled -> no DB activity -> Supabase pauses after 7 days.
 
 ## 12. Power BI Desktop (Import mode)
 - Connect with the PostgreSQL connector to the Session pooler host, port 5432, database `postgres`, SSL on, user `powerbi_reader.<ref>`. Test the connection early (step 2).
 - Load tables directly from schema `plave`.
+- Detailed design (metric dictionary, pages, wireframes): `docs/DASHBOARD_PLANNING.md`. This section is the summary;
+  if the two disagree, the planning doc wins and this section is updated.
 - Model (star schema):
   - `dim_date[date_key]` -> `fact_video[date_key]`, `fact_channel[date_key]` (active)
   - `dim_date[date_key]` -> `dim_video[published_date_key]` (inactive, use with USERELATIONSHIP)
   - `dim_video` -> `fact_video`, `dim_category` -> `dim_video`, `dim_channel` -> `fact_channel`
+  - `run_log` is disconnected (pipeline health page only).
+  - Added in Power BI only, no DB change: category group (6 groups) on `dim_category`; `week_start` and
+    `is_complete_day / week / month` on `dim_date`; YouTube link and thumbnail URL on `dim_video`; a `_Measures` table.
+- Time: Vietnam time (UTC+7) on every axis and slicer; comparisons and averages use complete periods only.
 - No SQL views: all derived metrics are computed in DAX:
-  - Latest value per video: value at the max `snapshot_ts` in the current filter context.
-  - Daily growth: latest value of the day minus latest value of the previous day with data
-    (old videos have only ~2 snapshots/day; gaps in data inflate a single day's delta).
-  - Velocity (views at 24h / 72h / 7d after publish): first snapshot with `snapshot_ts >= published_at + N hours`;
-    only for videos published after the pipeline started.
-  - Engagement rate: `DIVIDE(likes + comments, views)`; treat NULL likes/comments as unknown, not 0.
+  - Latest value per video ("as of" time T): the video's latest snapshot with `snapshot_ts <= T`, carried forward;
+    never one global MAX(`snapshot_ts`), since an hourly snapshot only holds recent videos and M/Vs.
+  - Views gained: sum over videos of (views as of the end of the period - views as of the end of the previous period);
+    old videos have only ~2 snapshots/day, so daily values are approximate (shown with a 7-day rolling average).
+  - Posting habits from `dim_video.published_at`: videos per month, live hours, gaps between uploads.
+  - NULL likes/comments are unknown, not 0.
+  - Velocity (views at 1h / 24h / 7d after release) is computed by query for the analysis report, not in DAX.
 - Dashboard pages:
-  1. Overview: KPIs (subscribers, total views, video count) + trend over time
-  2. Growth: daily/weekly/monthly growth of views, likes, comments, subscribers
-  3. Category comparison: the 15 categories of section 7
-  4. Video detail: ranking table + drill-through per video
-  5. Pipeline health: from `run_log` (status, durations, quota, gaps between snapshots)
+  1. Overview: subscribers, total views with the last-24h change, days since last Official M/V; views gained per day;
+     top 10 videos by views gained
+  2. Posting habits on the official YouTube channel: videos per month by content type, upload mix per year,
+     gaps between uploads per content type
+  3. Data & pipeline health: data freshness, snapshot gaps, video views vs channel views, failed runs, quota,
+     limitations and data quality checks
+  4. Insights: 3–5 findings, each with one chart and one sentence (the source for the README screenshots)
 
 ## 13. Implementation order (finish and test each step before moving on)
 1. Initialize repo, folder structure, `.env.example`, `.gitignore`, `requirements.txt`
@@ -315,7 +360,7 @@ CREATE TABLE fact_channel (
 ## 14. Limitations & operations (document in README)
 - Public data only: no watch time, CTR, or retention.
 - Subscriber count is rounded by YouTube, so growth charts look step-like.
-- No historical data before the pipeline's first run; velocity metrics only for videos published afterwards.
+- No historical data before the pipeline's first run; velocity metrics (analysis report) only for videos published afterwards.
 - GitHub cron can be delayed or skipped; snapshots are not guaranteed every hour.
 - Power BI Desktop Import mode needs a manual Refresh; data in Supabase still accumulates automatically.
 - Supabase free tier: 500 MB. **Storage is the main long-term limit** (measured 2026-12-01, after 12 days):
