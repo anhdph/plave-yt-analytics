@@ -1,7 +1,7 @@
 # PLAVE YouTube Analytics - End-to-End Data Pipeline & Dashboard
 
 ## 1. Objective
-Build an automated pipeline that collects public data of the PLAVE YouTube channel via the YouTube Data API v3, stores it in PostgreSQL (dimensional model) as periodic snapshots, and visualizes it with Power BI Desktop.
+Build an automated pipeline that collects public data of the PLAVE YouTube channel via the YouTube Data API v3, stores it in PostgreSQL (dimensional model) as periodic snapshots, and visualizes it with Power BI (built in Desktop, published to Power BI Service with scheduled refresh).
 This is a portfolio project: the pipeline must run automatically 24/7 (even when my computer is off), be free to operate, and accumulate historical data over time.
 
 ## 2. Tech stack
@@ -14,7 +14,8 @@ This is a portfolio project: the pipeline must run automatically 24/7 (even when
     GitHub Actions runners and many home networks are IPv4-only. Do not use port 6543 (transaction pooler).
   - Copy the exact Session pooler string from Supabase dashboard -> Connect.
 - Orchestration: GitHub Actions (hourly cron). Do NOT use Airflow or Docker.
-- BI: Power BI Desktop (Import mode, manual refresh), built-in PostgreSQL connector, via the same Session pooler host.
+- BI: Power BI Desktop to build (Import mode), published to My workspace in Power BI Service (school account) with scheduled
+  refresh (3 a day: 08:30, 16:30, 00:30 Vietnam time); built-in PostgreSQL connector, via the same Session pooler host.
 - Secrets: GitHub Secrets `YOUTUBE_API_KEY`, `DATABASE_URL`. Local development uses `.env` (in `.gitignore`, never committed).
   - `DATABASE_URL` format: `postgresql+psycopg://postgres.<project_ref>:<password>@<pooler-host>:5432/postgres?sslmode=require`
 
@@ -309,8 +310,10 @@ CREATE TABLE fact_channel (
 - Verified 2026-12-01: commit "chore: keepalive 2026-12-01" by github-actions[bot] (ran ~17h late, but ran).
 - Chain of risk to document: cron disabled -> no DB activity -> Supabase pauses after 7 days.
 
-## 12. Power BI Desktop (Import mode)
+## 12. Power BI (Import mode, scheduled refresh)
 - Connect with the PostgreSQL connector to the Session pooler host, port 5432, database `postgres`, SSL on, user `powerbi_reader.<ref>`. Test the connection early (step 2).
+- Built in Power BI Desktop, published to My workspace in Power BI Service (school account, private), scheduled refresh 3 times
+  a day (08:30, 16:30, 00:30 Vietnam time; persistent filters off) with the same `powerbi_reader` credentials. If the Service cannot connect, fall back to Desktop with manual refresh.
 - Load tables directly from schema `plave`.
 - Detailed design (metric dictionary, pages, wireframes): `docs/DASHBOARD_PLANNING.md`. This section is the summary;
   if the two disagree, the planning doc wins and this section is updated.
@@ -320,13 +323,20 @@ CREATE TABLE fact_channel (
   - `dim_video` -> `fact_video`, `dim_category` -> `dim_video`, `dim_channel` -> `fact_channel`
   - `run_log` is disconnected (pipeline health page only).
   - Added in Power BI only, no DB change: category group (6 groups) on `dim_category`; `week_start` and
-    `is_complete_day / week / month` on `dim_date`; YouTube link and thumbnail URL on `dim_video`; a `_Measures` table.
-- Time: Vietnam time (UTC+7) on every axis and slicer; comparisons and averages use complete periods only.
+    `is_complete_day / week / month` on `dim_date`; YouTube link and thumbnail URL on `dim_video`; `views_delta` and
+    `is_baseline` on `fact_video`; disconnected period tables for the time slicers; a static M/V list for one Insights
+    chart; a `_Measures` table.
+- Time: Vietnam time (UTC+7) on every axis and slicer (UTC timestamps converted in Power Query); comparisons and averages
+  show the current period as it is so far, compared with the full previous period (only the monthly medians use complete
+  months). "Today" is the date of the latest `fetched_at` in the model, never the clock.
 - No SQL views: all derived metrics are computed in DAX:
   - Latest value per video ("as of" time T): the video's latest snapshot with `snapshot_ts <= T`, carried forward;
     never one global MAX(`snapshot_ts`), since an hourly snapshot only holds recent videos and M/Vs.
   - Views gained: sum over videos of (views as of the end of the period - views as of the end of the previous period);
     old videos have only ~2 snapshots/day, so daily values are approximate (shown with a 7-day rolling average).
+  - Both are computed from the calculated column `views_delta` (views minus the same video's previous snapshot; the first
+    snapshot counts from 0): as-of views = sum of deltas up to T, views gained = sum of deltas in the period without the
+    go-live baseline rows.
   - Posting habits from `dim_video.published_at`: videos per month, live hours, gaps between uploads.
   - NULL likes/comments are unknown, not 0.
   - Velocity (views at 1h / 24h / 7d after release) is computed by query for the analysis report, not in DAX.
@@ -362,7 +372,9 @@ CREATE TABLE fact_channel (
 - Subscriber count is rounded by YouTube, so growth charts look step-like.
 - No historical data before the pipeline's first run; velocity metrics (analysis report) only for videos published afterwards.
 - GitHub cron can be delayed or skipped; snapshots are not guaranteed every hour.
-- Power BI Desktop Import mode needs a manual Refresh; data in Supabase still accumulates automatically.
+- Power BI Import mode refreshes on a schedule (3 a day; 8 allowed, fewer to keep Supabase egress low: each refresh
+  downloads all of `fact_video`), so the dashboard lags the pipeline by up to ~8h;
+  Power BI Service needs a work or school account.
 - Supabase free tier: 500 MB. **Storage is the main long-term limit** (measured 2026-12-01, after 12 days):
   - `fact_video` ~4,650 rows/day (old tier ~1,800 videos x 2 full runs + recent tier and Official M/V hourly),
     ~190 bytes/row incl. indexes -> ~0.9 MB/day, **~320 MB/year**. Other tables are negligible (< 2 MB/year).
@@ -388,6 +400,8 @@ CREATE TABLE fact_channel (
 | Storage growth | Keep every snapshot for now; monitor monthly, downsample before ~400 MB | ~320 MB/year measured; 500 MB free tier lasts until ~Q2 2028 |
 | Count = 0 after > 0 | Carry the previous value forward + WARNING | API returns 0 for one snapshot; a fake 0 breaks DAX deltas |
 | Derived metrics | Computed in DAX, no SQL views | Single place for business logic |
+| Views gained in DAX | `views_delta` calculated column, summed | As-of lookups per video and day are too slow on a fact table growing ~1.7M rows/year |
+| Dashboard refresh | Power BI Service, scheduled (school account) | Daily check without opening Desktop; "today" anchored to the data, so a late refresh shows no empty days |
 | Classification | Rules in `config.py` only | Change rules and reclassify without API calls |
 | Retry | Retry transient errors only; never retry quota/auth errors | Retrying a non-transient error cannot succeed |
 | Security | Schema `plave` (not `public`), read-only role for Power BI, `.env` git-ignored | Not exposed via Supabase REST API, least privilege |
