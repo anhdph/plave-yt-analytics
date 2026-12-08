@@ -322,13 +322,15 @@ CREATE TABLE fact_channel (
   - `dim_date[date_key]` -> `dim_video[published_date_key]` (inactive, use with USERELATIONSHIP)
   - `dim_video` -> `fact_video`, `dim_category` -> `dim_video`, `dim_channel` -> `fact_channel`
   - `run_log` is disconnected (pipeline health page only).
-  - Added in Power BI only, no DB change: category group (6 groups) on `dim_category`; `week_start` and
-    `is_complete_day / week / month` on `dim_date`; YouTube link and thumbnail URL on `dim_video`; `views_delta` and
+  - Added in Power BI only, no DB change: category group (6 groups) and sort-order columns on `dim_category`;
+    `is_complete_month` on `dim_date`; thumbnail URL on `dim_video`; `views_delta` and
     `is_baseline` on `fact_video`; disconnected period tables for the time slicers; a static M/V list for one Insights
     chart; a `_Measures` table.
 - Time: Vietnam time (UTC+7) on every axis and slicer (UTC timestamps converted in Power Query); comparisons and averages
   show the current period as it is so far, compared with the full previous period (only the monthly medians use complete
-  months). "Today" is the date of the latest `fetched_at` in the model, never the clock.
+  months). "Today" is the date of the latest `fact_video.fetched_at`, never the clock.
+  Every timestamp is in Vietnam time in the model (`snapshot_ts_local` loaded as is, the others converted); only the
+  columns the pages need are loaded, to keep refresh egress low.
 - No SQL views: all derived metrics are computed in DAX:
   - Latest value per video ("as of" time T): the video's latest snapshot with `snapshot_ts <= T`, carried forward;
     never one global MAX(`snapshot_ts`), since an hourly snapshot only holds recent videos and M/Vs.
@@ -341,7 +343,7 @@ CREATE TABLE fact_channel (
   - NULL likes/comments are unknown, not 0.
   - Velocity (views at 1h / 24h / 7d after release) is computed by query for the analysis report, not in DAX.
 - Dashboard pages:
-  1. Overview: subscribers, total views with the last-24h change, days since last Official M/V; views gained per day;
+  1. Overview: subscribers; views of the selected period and categories vs the previous period; views gained per day;
      top 10 videos by views gained
   2. Posting habits on the official YouTube channel: videos per month by content type, upload mix per year,
      gaps between uploads per content type

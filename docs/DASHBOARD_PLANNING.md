@@ -6,7 +6,7 @@
 
 | Audience | What they need | Frequency | Design implication | Decisions / actions supported |
 |---|---|---|---|---|
-| **Me (the author, as a fan)** | Overall numbers and what changed in the last 24h, how views are growing, whether the channel uploads regularly | Daily | First page (Overview) shows overall totals plus last-24h numbers, has a time filter, readable in 30 seconds | Personal curiosity: how the channel is doing; whether a gap in the posting schedule is real or just a feeling |
+| **Me (the author, as a fan)** | Overall numbers and what changed today / this week / this month, how views are growing, whether the channel uploads regularly | Daily | First page (Overview) shows subscribers and the views of the selected period and categories vs the previous period, has a time filter, readable in 30 seconds | Personal curiosity: how the channel is doing; whether a gap in the posting schedule is real or just a feeling |
 | **Recruiters / portfolio viewers** | Whether you can ask questions, model data, handle data limitations, and turn data into conclusions | Once, 1–2 minutes | They never open the dashboard. A dedicated **Insights** page with 3–5 conclusions, each backed by one chart, is shown through README + screenshots + analysis report | Whether the candidate is worth an interview |
 
 The dashboard is a personal tool, not shared publicly in the fandom (decided 2026-12-02, see 0.4).
@@ -77,7 +77,7 @@ Note on Q2: "too little" is a judgment; the dashboard only provides numbers for 
 | Aspect | Detail |
 |---|---|
 | Who can view | Only me: My workspace is private, nothing is shared or published to the web |
-| Data freshness | Scheduled refresh **3 times a day: 08:30, 16:30, 00:30 Vietnam time** (decided 2026-12-07; schedule time zone set to UTC+07:00), each just after the :17 pipeline run. The licence allows 8; 3 keeps Supabase egress low, since every Import refresh downloads the whole of `fact_video` again (free-tier egress limit to check, and actual egress measured after the first week). The dashboard lags the pipeline by up to ~8h. **Persistent filters are off** (report settings), so every visit starts from the default slicers instead of yesterday's dragged range. Every "today" and "last N days" is anchored to B4 (data as of), not the clock, so a late or failed refresh never shows empty days (2.1.1) |
+| Data freshness | Scheduled refresh **3 times a day: 08:30, 16:30, 00:30 Vietnam time** (decided 2026-12-07; schedule time zone set to UTC+07:00), each just after the :17 pipeline run. The licence allows 8; 3 keeps Supabase egress low, since every Import refresh downloads the whole of `fact_video` again. Estimate (2026-12-08, ~120 bytes per row): ~1 GB/month now, growing with the table, so a ~5 GB/month free egress limit (to check) is reached around March 2027. Accepted; only the needed columns are loaded (3.1), and actual egress is measured after the first week. The dashboard lags the pipeline by up to ~8h. **Persistent filters are off** (report settings), so every visit starts from the default slicers instead of yesterday's dragged range. Every "today" and "last N days" is anchored to B4 (data as of), not the clock, so a late or failed refresh never shows empty days (2.1.1) |
 | Cost / account | Free; Power BI Service needs a work or school account (a personal Gmail / Outlook cannot sign up), so the school account is used. Check in build step 1 that the school allows Power BI sign-in. If the account is closed later (e.g. after graduation), the report is republished from the `.pbip` in git |
 | Connection | PostgreSQL connector → Supabase Session pooler, user `powerbi_reader` (read-only); the same credentials are entered once in the Service for the scheduled refresh. Supabase is a cloud source, so no gateway should be needed: checked in build step 1. If the Service cannot connect, fall back to Desktop with manual refresh (the B4 anchoring keeps that correct too) |
 | Portfolio | **README + screenshots + analysis report.** Recruiters never open the dashboard; the `.pbix` is not published |
@@ -277,7 +277,7 @@ Source: `sql/01_ddl.sql` (SPEC §10), API mapping in `src/extract.py`. "Derived"
 | `error_message` | TEXT | On `partial`: failed batches / skipped rows. On `failed`: the error. Run that never finished: `Run did not finish (killed or timed out)` | `success` |
 
 Other notes (see also 1.2):
-- **Time zones.** Only `snapshot_ts_local` is Vietnam time; every other timestamp is UTC. Show Vietnam time (convert in Power Query or use `published_date_key`), but calculate in UTC.
+- **Time zones.** In the DB only `snapshot_ts_local` is Vietnam time; every other timestamp is UTC. Power BI converts every timestamp to Vietnam time at load (3.1), so everything is shown and calculated in Vietnam time. UTC+7 has no daylight saving time, so differences between timestamps stay correct.
 - **Time since publish = `fetched_at − published_at`.** `snapshot_ts` is floored to the hour while runs fire at :17 or later, which is a 10–30% error at hours 1–3. Use `snapshot_ts` / `date_key` only for grouping.
 - **Counts may be repaired.** A 0 after a value > 0 is stored as the previous value (API_ISSUES #1), and no column marks it. `like_count` can also drop by 1–10 with no flag (API_ISSUES #2).
 
@@ -324,10 +324,10 @@ Each derived metric is defined once here; 3.3 maps the IDs to DAX measures. **v1
 - Elapsed time (velocity, views/hour, gaps) comes from timestamps (`fetched_at`, `published_at`, `actual_start_time`), so the time zone does not matter. Release-day performance is compared by **hours since release**, never by calendar day: PLAVE releases at 18:00 KST = 16:00 Vietnam time, so the release day has only 8 hours in Vietnam time.
 
 **Slicers.**
-- **Time slicers = a date range bar + a dropdown of shortcuts** (decided 2026-12-07, built as in 3.2.2). The bar always shows the range in use, from date to date, and can be dragged; the dropdown sets the bar's span. To drag wider than the shortcut, pick the widest option first. There is no *custom* option.
-- **Overview time slicer:** this week (default), this month, this year, all (from 2026-11-20); calendar periods, decided 2026-12-07. This week = Monday (ISO week) to today, this month = the 1st to today, this year = 1 January to today, today included with its data so far. Each is compared with the **whole previous** week / month / year: on Monday 7 Dec, this week = 7 Dec vs 30 Nov – 6 Dec. A range dragged by hand is compared with the same number of days just before it. A previous period before 2026-11-20 has no data, so the comparison stays blank (e.g. this month vs November until 2027-01, this year until 2028). The chart and the video table take their period from it; the KPI row ignores it. Earliest date: 2026-11-20 (go-live day excluded, G1).
-- **Posting habits time slicer**, by publish date: last 3 months, last 12 months, full history (default, from the first upload, 2022-07-28). No 7 / 30-day options: page 2 works in months and in gaps of weeks to months, so a short range leaves the KPIs blank. A gap belongs to the range that contains its **end** date (the ongoing gap ends now). The shortcuts start on the 1st of a month: on 7 Dec 2026, last 12 months = 1 Dec 2025 – 7 Dec 2026 (12 complete months + December so far). If the bar is dragged to mid-month, the cut months stay on the chart as they are, but the monthly medians (P1, P5) skip them.
-- **Category slicer** (15 categories of `dim_category`) on Overview and Posting habits only; every metric on those pages follows it. **Not synced** across pages, so unticking Shorts on one page never silently changes another; each page starts with all categories and its title shows the active filter.
+- **Time slicers** (built as in 3.2.2). **Both pages: a date range bar + a dropdown of shortcuts** (Posting habits decided 2026-12-07, Overview 2026-12-08, so the two pages work the same way). The bar always shows the range in use, from date to date, and can be dragged; the dropdown sets the bar's span. To drag wider than the shortcut, pick the widest option first. There is no *custom* option.
+- **Overview time slicer:** today, this week (default), this month, this year, all (from 2026-11-20); calendar periods, decided 2026-12-07 (today added 2026-12-08). Today = the date of B4 so far, this week = Monday (ISO week) to today, this month = the 1st to today, this year = 1 January to today, today included with its data so far. Each is compared with the **whole previous** day / week / month / year: on Monday 7 Dec, this week = 7 Dec vs 30 Nov – 6 Dec. `All` has no comparison. **Dragged bar:** once the range differs from the shortcut's, it is compared with the same number of days just before it (3–9 Dec vs 26 Nov – 2 Dec); the KPI always names the dates it compares with. The bar starts on 2026-11-20. A previous period before 2026-11-20 has no data, so the comparison stays blank (e.g. this month vs November until 2027-01, this year until 2028). The total views KPI, the chart and the video table take their period from it; subscribers ignore it (decided 2026-12-08). Earliest date: 2026-11-20 (go-live day excluded, G1).
+- **Posting habits time slicer**, by publish date: last 3 months, last 12 months, full history (default, from the first upload, 2022-07-28). No 7 / 30-day options: page 2 works in months and in gaps of weeks to months, so a short range leaves the KPIs blank. A gap belongs to the range that contains its **end** date (the ongoing gap ends at B4, data as of). The shortcuts start on the 1st of a month: on 7 Dec 2026, last 12 months = 1 Dec 2025 – 7 Dec 2026 (12 complete months + December so far). If the bar is dragged to mid-month, the cut months stay on the chart as they are, but the monthly medians (P1, P5) skip them.
+- **Category slicer** (15 categories of `dim_category`) on Overview and Posting habits only; every metric on those pages follows it except subscribers (B3), days since last Official M/V (P9) and the Official M/V month markers (P1), which say so. **Not synced** across pages, so unticking Shorts on one page never silently changes another; each page starts with all categories and its title shows the active filter.
 - **No slicers** on Data & pipeline health (`run_log` / `fact_channel` have no category) or on Insights (a slicer could make a chart contradict its fixed headline).
 
 **Shorts views.** Since 2025-03-31 YouTube counts a Shorts view on every play and replay, with no minimum watch time, so Shorts views are inflated. Every metric is still computed the same way for every category, Shorts included.
@@ -353,18 +353,17 @@ Each derived metric is defined once here; 3.3 maps the IDs to DAX measures. **v1
 
 | ID | Metric | Agg | Definition | Rules and caveats |
 |---|---|---|---|---|
-| B1 | Views (latest) | S | Σ over videos of views as of the end of the filter context (default: now) | Overview KPI, with its 24h change (G3) under it. Follows the category slicer, **ignores the time slicer** (always as of now, like G3) |
-| B2 | Likes (latest), Comments (latest) | S | As B1, on `like_count` / `comment_count` | Not on the dashboard; kept for the Phase 4 number check. NULLs excluded and counted. `like_count` can drop by 1–10 (API_ISSUES #2) |
+| B1 | Views (latest) | S | Σ over videos of views as of the end of the filter context (default: now) | Not shown on Overview: its total views KPI is G1 (decided 2026-12-08). Used by G8 and D6, and in the Phase 4 number check |
+| B2 | Likes (latest), Comments (latest) | S | As B1, on `like_count` / `comment_count` | Not on the dashboard and not in the model (likes / comments are not loaded, 3.1): a SQL query for the Phase 4 number check. NULLs excluded and counted. `like_count` can drop by 1–10 (API_ISSUES #2) |
 | B3 | Subscribers (latest) | S | `fact_channel.subscriber_count` as of the end of the filter context | Channel level, so the category slicer never applies (`fact_channel` has no category). YouTube **rounds down to 3 significant figures**: at 1.22M one step = 10,000 |
-| B4 | Data as of | — | Latest `fetched_at` in the model, Vietnam time | On every page except Insights, whose charts carry their own fixed "as of" date (the model refreshes several times a day, 0.4) |
+| B4 | Data as of | — | Latest `fact_video.fetched_at`, Vietnam time. From `fact_video`, not `fact_channel` (decided 2026-12-08): the tables are read one after another during a refresh, so a pipeline run committing in between could put `fact_channel` an hour ahead of the views that B1 and G1 are computed from | On every page except Insights, whose charts carry their own fixed "as of" date (the model refreshes several times a day, 0.4) |
 
 #### 2.1.3 Growth: where views come from (Q1, v1)
 
 | ID | Metric | Answers | Agg | Definition | Rules and caveats |
 |---|---|---|---|---|---|
-| G1 | **Views gained** | Q1a, Q1c, Q1d | A | Σ over videos of (views as of end of period − views as of end of previous period) | Main growth metric; from `fact_video`, never from channel views. Period = a complete day / week / month, or the Overview slicer range. A video published inside the period starts from 0. A video published earlier with no snapshot before the period is excluded (only on go-live day 2026-11-19, which no growth chart shows). Small negative deltas (`is_view_drop`) are kept. Old videos' snapshot hours drift ±12h, so daily values are approximate: daily charts add a 7-day rolling average. Days flagged by D2 are marked. Q1d = G1 with the category slicer on Official M/V, compared per video by G2; hour-by-hour M/V growth is analysis only (V3) |
-| G2 | Views gained vs previous period | Q1a, Q1d | N | G1 − G1 of the previous period (2.1.1: the whole previous week / month / year, or the same number of days before a dragged range), also as % | Three uses on Overview. **Chart header** (Q1a for the whole channel): G1 over the slicer range, today's data so far included, vs the previous period, e.g. on Thursday 10 Dec with this week: `+3.9M in 7–10 Dec · ▼44% vs 30 Nov – 6 Dec`. Lower early in the day is expected (2.1.1). **Day-bar tooltip:** each day vs the day before and vs **the same weekday last week**, because views follow the weekly live schedule. **Video table column** (Q1d): the header's comparison per video, as %; "new" for a video published inside either period, blank when the previous period starts before 2026-11-20 |
-| G3 | Views gained, last 24h *(rolling)* | Q1a | A | B1 now − B1 24h ago, **all videos in the category filter** (ignores the time slicer), by the as-of rule: hourly-fetched videos from the latest hourly run, older ones from the latest full run | Shown under B1 as +views, % of B1 24h ago, and % change vs the previous 24h (e.g. `+1.0M (+0.11%) · ▲25% vs previous 24h`). Full runs are at fixed hours, so older videos' 24h window is complete but up to 12h earlier. Labelled "last 24h (rolling)", while today's chart bar runs from 00:00: different windows, so they will not match |
+| G1 | **Views gained** | Q1a, Q1c, Q1d | A | Σ over videos of (views as of end of period − views as of end of previous period) | Main growth metric; from `fact_video`, never from channel views. Period = a day on the chart axis, or the Overview slicer period. **Overview KPI "Total views"** = G1 for the selected period and categories (e.g. this week + Promo = the views Promo videos gained this week), with G2 under it (decided 2026-12-08). Under `All` it counts from 2026-11-20, not the lifetime total. A video published inside the period starts from 0. A video published earlier with no snapshot before the period is excluded (only on go-live day 2026-11-19, which no growth chart shows). Small negative deltas (`is_view_drop`) are kept. Old videos' snapshot hours drift ±12h, so daily values are approximate: daily charts add a 7-day rolling average. Days without a successful full run (D2) are listed on page 3, not marked on the chart (decided 2026-12-08). Q1d = G1 with the category slicer on Official M/V, compared per video by G2; hour-by-hour M/V growth is analysis only (V3) |
+| G2 | Views gained vs previous period | Q1a, Q1d | N | G1 − G1 of the previous period (2.1.1: the whole previous day / week / month / year; the same number of days just before a dragged range; none under `All`), also as % | Three uses on Overview. **Under the total views KPI** (Q1a): G1 of the slicer period, today's data so far included, vs the previous period, with the dates it compares with, e.g. on Thursday 10 Dec with this week: `3.9M · ▼44% vs 30 Nov – 6 Dec`. Lower early in the day is expected (2.1.1). **Day-bar tooltip:** each day vs the day before and vs **the same weekday last week**, because views follow the weekly live schedule. **Video table column** (Q1d): the KPI's comparison per video, as %; "new" for a video published inside either period, blank when the previous period starts before 2026-11-20 |
 | G5 | Views gained by category | Q1b | A | G1 by category | Insights only |
 | G7 | Official M/V share of views gained | Q1b | N | G1 of Official M/Vs ÷ G1 of all videos | Insights only. Does the channel live on its ~17 M/Vs or on its whole catalog? |
 | G8 | Share of current views gained | Q1c | N | Per video: G1 in the selected period ÷ views at the end of the period (e.g. +500K, now 750K → 67%) | Overview table column. 100% for a video published inside the period |
@@ -378,11 +377,11 @@ All by publish date (`published_date_key`, Vietnam time), within the page-2 slic
 |---|---|---|---|---|---|
 | P1 | Videos published | Q2a | A | Videos per day / week / month | A period with no upload is **0, not blank** (an average would skip a blank month and come out too high), but only from the first upload to the current month; outside that it stays blank, or the axis would run over all of `dim_date` (2020–2030). Page-2 KPI: **median** videos/month over the complete months **lying entirely inside** the range (median, not mean: comeback months spike, and there is no era table to separate them). Chart: stacked columns per month × category group, with a reference line at that median. Over the full history the median mixes three posting regimes (Insights candidate 1), so a page note says it is not today's normal; last 12 months gives that. Months with ≥ 1 Official M/V are marked whatever the category slicer, labelled "Official M/V released", not "comeback", since Official M/V also includes Special, Lyric and Japanese videos |
 | P2 | Upload mix | Q2a | N | % of uploads per category group, per year | 100% stacked columns; the current year as it is so far. Next to P1 because a share can rise while the count stays flat (other types falling). Colored by group, so the Shorts - Clip / General comparability limit (SPEC §7) does not apply |
-| P5 | Live hours | Q2a | A | Σ (`actual_end_time` − `actual_start_time`) of the Live & Radio group per week / month (PL:RADIO counts: it is streamed too) | Tooltip of the P1 chart. Page-2 KPI: median live hours per complete month lying entirely inside the range. Lives with no start / end time (re-uploads, upcoming) are excluded, and their number is shown |
-| P6 | Longest gap between uploads | Q2c | N | Longest time in days between two consecutive uploads in the selected categories (from `published_at`), with its start and end dates. **Includes the ongoing gap** (last upload → now) | Page-2 matrix column, dates in the tooltip. One event decides it and it grows with the range, so it is a fact to report, not a measure of habit (that is P8). Group rows are recomputed on all the group's uploads, never from child rows |
+| P5 | Live hours | Q2a | A | Σ (`actual_end_time` − `actual_start_time`) of the Live & Radio group per month (PL:RADIO counts: it is streamed too) | Tooltip of the P1 chart. Page-2 KPI: median live hours per complete month lying entirely inside the range. Lives with no start / end time (re-uploads, upcoming) are excluded, and their number is shown |
+| P6 | Longest gap between uploads | Q2c | N | Longest time in days between two consecutive **upload days** (Vietnam dates) in the selected categories, with its start and end dates. **Includes the ongoing gap** (last upload day → date of B4, data as of). Whole days like P7 and P8 (decided 2026-12-08), so the three matrix columns share one unit | Page-2 matrix column, dates in the tooltip. One event decides it and it grows with the range, so it is a fact to report, not a measure of habit (that is P8). Group rows are recomputed on all the group's uploads, never from child rows |
 | P7 | Days since last upload | Q2b | S | Today − date of the latest video in the selected categories | Upcoming videos excluded, so never negative. Page-2 matrix *current gap* column |
 | P8 | Median gap | Q2b | N | Median days between two consecutive **upload days** (Vietnam dates) in the selected categories; completed gaps only (the ongoing one is P7) | By upload day, not by video: a comeback day with several uploads would add gaps of 0 and pull the median down. A measure, not a calculated column, since the gaps depend on the selected categories. Page-2 matrix column |
-| P9 | Days since last Official M/V | Q2b | S | Today − date of the latest Official M/V | KPI on Overview and page 2: how fans count the gap between comebacks (공백기). **Ignores the category and time slicers** (like B3), and the card says so. Official M/V includes Special / Lyric / Japanese videos, so it is not exactly "days since the last comeback" |
+| P9 | Days since last Official M/V | Q2b | S | Today − date of the latest Official M/V | KPI on page 2: how fans count the gap between comebacks (공백기). **Ignores the category and time slicers** (like B3), and the card says so. Official M/V includes Special / Lyric / Japanese videos, so it is not exactly "days since the last comeback" |
 
 Page-2 KPIs are P1, P5 and P9 because they still mean something with all categories selected. With all categories, the median gap (P8) is ~1 day and the longest gap (P6) a few days, so both are shown per type in the matrix only.
 
@@ -420,12 +419,12 @@ These need comeback dates and at least one comeback since go-live (0.3).
 
 | Dimension | Source | Used by | Notes |
 |---|---|---|---|
-| Date (Vietnam time) | `dim_date` | Almost every metric | Two roles: snapshot date (`date_key`, active) and publish date (`published_date_key`, inactive, `USERELATIONSHIP`). Mark as date table on `full_date`. Two hierarchies, since an ISO week can span two months: Year → Quarter → Month → Day, and ISO year → ISO week (group weeks by `iso_year`, not `year`). Power BI calculated columns: `week_start` (Monday, for week labels) and `is_complete_day` / `is_complete_week` / `is_complete_month` (set at refresh against B4, for the complete-period rule) |
+| Date (Vietnam time) | `dim_date` | Almost every metric | Two roles: snapshot date (`date_key`, active) and publish date (`published_date_key`, inactive, `USERELATIONSHIP`). Mark as date table on `full_date`. One hierarchy: Year → Quarter → Month → Day (no ISO week hierarchy: no v1 visual has a week axis). Power BI calculated column: `is_complete_month` (set at refresh against B4), for the monthly medians P1 and P5, the only complete-period rule left (2.1.1). No `week_start` / `is_complete_day` / `is_complete_week` (dropped 2026-12-08): no v1 visual has a week axis, and current periods are shown as they are |
 | Day of week | `dim_date.day_of_week`, `day_name` | G2 | Sort `day_name` by `day_of_week` |
 | Hour of day (Vietnam time) | `fact_video.snapshot_ts_local` | V3 (analysis only) | `dim_date` has no hour level |
 | Category (15) | `dim_category` | Category slicer (pages 1–2), G5, G9, P2, P6–P8, page-2 matrix rows (under their group) | Order and colors come from the category group, not from `priority` (the rule evaluation order, which would put Shorts first) |
 | Category group (6) | Power BI calculated column on `dim_category` | Legends and colors (P1, P2, Insights), page-2 matrix rows | Mapping below. For display only: which video is in which category stays in `config.py`. If a category is renamed or added there, update this column |
-| Video | `dim_video` | Overview video table (G1, G2, G8, link) | Title, category, publish date (Vietnam time), duration. Calculated columns: link `https://youtu.be/<video_id>`, thumbnail `https://i.ytimg.com/vi/<video_id>/mqdefault.jpg` (data category *Image URL*; no pipeline change) |
+| Video | `dim_video` | Overview video table (G1, G2, G8) | Title, category, publish date (Vietnam time), duration. Calculated column: thumbnail `https://i.ytimg.com/vi/<video_id>/mqdefault.jpg` (data category *Image URL*; no pipeline change) |
 | Hours since release | `fact_video`: (`fetched_at` − T0) in hours, T0 as in V1 | V2, V3 | Analysis only: computed in the report queries, not in Power BI |
 | Member | Not available | — | **Deferred to v2.** If done: a rule finding member names in titles (in `config.py`) + a many-to-many video↔member bridge table, since a video can feature several members. First check what % of lives have a member name in the title, in Korean and English (예준 / Yejun, 노아 / Noah, 밤비 / Bamby, 은호 / Eunho, 하민 / Hamin); if low, not worth it |
 
@@ -446,7 +445,7 @@ These need comeback dates and at least one comeback since go-live (0.3).
 
 | Page | Main question | Answers | Shown (IDs from 2.1) | Audience | Data ready? |
 |---|---|---|---|---|---|
-| 1. Overview | *What changed on the channel in the last 24 hours, and which videos drove the views in the selected period?* | Q1a, Q1c, Q1d | KPIs (ignore the time slicer): subscribers (B3), total views (B1) with its rolling 24h change (G3), days since last Official M/V (P9, ignores the category slicer too). Chart: views gained per day (G1) with a 7-day rolling average, today's bar as it is so far; header: range total vs the previous range (G2); tooltip: vs the day before and the same weekday last week (G2). Table: top 10 videos by views gained: thumbnail, title, views gained (G1), vs previous period (G2), share of current views gained (G8), YouTube link. Slicers: time (chart + table; KPIs ignore it), category (chart, table, B1, G3; B3 and P9 ignore it; Official M/V only → Q1d) | Me, daily (30 seconds) | Yes |
+| 1. Overview | *What changed on the channel in the selected period (today / this week / this month / this year), and which videos drove the views?* | Q1a, Q1c, Q1d | KPIs: subscribers (B3, ignores both slicers), total views = views gained in the selected period and categories (G1) vs the previous period (G2). Chart: views gained per day of the period (G1) with a 7-day rolling average, today's bar as it is so far; tooltip: vs the day before and the same weekday last week (G2). Table: top 10 videos by views gained: thumbnail, title, views gained (G1), vs previous period (G2), share of current views gained (G8). Slicers: time = date range bar + dropdown, as on page 2 (everything except subscribers), category (everything except subscribers; Official M/V only → Q1d) | Me, daily (30 seconds) | Yes |
 | 2. Posting habits on the official YouTube channel | *How much does the channel post, of which content types, and how regularly?* | Q2a–c | KPIs: median videos/month (P1), median live hours/month (P5), days since last Official M/V (P9, ignores slicers). Chart: videos per month × category group (P1), median line, Official M/V months marked, live hours in the tooltip (P5). Chart: upload mix per year, 100% stacked (P2). Matrix, groups expandable to categories: videos (P1), median gap (P8), longest gap with its dates in the tooltip (P6), current gap (P7). Slicers: publish date, category. Page notes: over the full history the median mixes three posting regimes (~25, 56, 27 videos/month), so it matches none of them; set the publish date to one regime (e.g. from 2025-08) for today's normal; only videos still public | Me; recruiters via screenshot | Yes, for the videos that still exist (survivorship, 2.1.1) |
 | 3. Data & pipeline health | *How trustworthy is this data?* | — | KPIs: data as of (B4), hours since last successful full run (D4), missed hours in the last 7 days (D5). Hours with data since go-live (D1) and the largest gaps, days without a successful full run (D2), failed / partial runs and peak quota as cards (D3), video views ÷ channel views (D6). Limitations and data quality text, as in the README: the ~21.5% gap between channel and video views, the classification check (profiling m). No slicers | Me, when a number looks odd; recruiters via screenshot | Yes |
 | 4. Insights | *What did the data show?* 3–5 conclusions, each with one chart and one sentence | Q1b + highlights of Q1 / Q2 | Views gained by category (G5), share of catalog vs share of views gained (G9), Official M/V share of views gained (G7), findings from the other pages. No slicers: each chart has fixed filters, a fixed period and its "as of" date, so a screenshot can be reproduced | Recruiters via screenshot (they never open the dashboard, 0.4) | Candidates 1 and 3: yes (`dim_video`). Candidate 2 (G9) needs 4 complete ISO weeks (2026-11-23 to 2026-12-20), so from 2026-12-21 |
@@ -457,9 +456,9 @@ SPEC §12 summarizes this phase and defers to it.
 
 ## Phase 3 — Data model and dashboard build
 
-### 3.1 What a data model is (short explanation)
+### 3.1 Data model
 
-Data model = how tables are connected in Power BI so filters work correctly. The project uses a **star schema**: *fact* tables (events / measurements, many rows) in the center, *dim* tables (attributes for filtering / grouping) around them. Filters always flow **from dim to fact** (one-to-many).
+Star schema: fact tables (many rows of measurements) in the middle, dim tables (for filtering and grouping) around them. Filters flow from dim to fact (one-to-many).
 
 ```
                  dim_date ─────────────┐ (active: date_key)
@@ -473,139 +472,143 @@ dim_channel ───────────────────▶ fact_ch
 run_log (disconnected, only for the pipeline health page)
 ```
 
-- `dim_channel → dim_video` (FK `channel_id`) is left out on purpose: there is one channel, so it filters nothing and would add a second path into `fact_video`.
-- **Two date paths into `fact_video`.** `USERELATIONSHIP(published_date_key)` makes `dim_date → dim_video → fact_video` active next to `dim_date → fact_video`, which is ambiguous. Measures on `dim_video` only (P1, P2, P6–P9) are safe. A measure that uses the publish date **and** `fact_video` (e.g. views of the videos published in a period) also turns the snapshot-date path off: `CROSSFILTER(fact_video[date_key], dim_date[date_key], None)`.
-- **Time zone at load:** `fetched_at`, `published_at`, `actual_start_time`, `actual_end_time` arrive as UTC `datetimezone`; Power Query converts them to UTC+7 (`DateTimeZone.SwitchZone(_, 7)`, then drop the zone) before anything else uses them. The `*_local` and `*_date_key` columns are already Vietnam time.
-- Not loaded: `dim_video.tags` (JSONB, no page uses it).
+- **No `dim_channel → dim_video`**: there is one channel, so it filters nothing and only adds a second path into `fact_video`.
+- **Two date paths into `fact_video`.** With `USERELATIONSHIP(published_date_key)`, both `dim_date → fact_video` and `dim_date → dim_video → fact_video` are active: ambiguous. Measures that read only `dim_video` (P1, P2, P6–P9) are safe. A measure using the publish date **and** `fact_video` must also turn the snapshot-date path off: `CROSSFILTER(fact_video[date_key], dim_date[date_key], None)`.
+- **Everything is Vietnam time** (2026-12-08). The facts load `snapshot_ts_local` (already Vietnam time), not `snapshot_ts`. The other timestamps are UTC and are converted in Power Query (`DateTimeZone.SwitchZone(_, 7)`, then drop the zone): `fetched_at`, `published_at`, `actual_start_time`, `actual_end_time`, and `run_log`'s `snapshot_ts`, `start_time`, `end_time`. All differences (D4, gaps) then use one clock. Where 2.1 says `snapshot_ts`, the model uses `snapshot_ts_local`.
+- **Only the columns the pages need are loaded** (2026-12-08), since every refresh downloads all of `fact_video` (0.4). The selection folds into the SQL, so the other columns never leave Supabase.
 
-Most of the model is already in SPEC §12. Work for this phase:
+| Table | Loaded | Not loaded |
+|---|---|---|
+| `fact_video` | `video_id`, `snapshot_ts_local`, `date_key`, `fetched_at`, `view_count` | `snapshot_ts`, `tier`, `like_count`, `comment_count`, `concurrent_viewers`, `is_view_drop`, `run_id` |
+| `fact_channel` | `channel_id`, `snapshot_ts_local`, `date_key`, `subscriber_count`, `view_count` | `snapshot_ts`, `fetched_at` (B4 comes from `fact_video`), `video_count`, `run_id` |
+| `dim_video` | All other columns | `tags`, `youtube_category_id`, `first_seen_at`, `updated_at` |
+| `dim_channel`, `dim_category`, `dim_date`, `run_log` | All (small) | — |
 
-### 3.2 Additions (all in Power BI, no DB change)
+### 3.2 Additions (Power BI only, no DB change)
 
 | Addition | Where | Notes |
 |---|---|---|
-| Category group | Calculated column on `dim_category` | Decided 2026-12-03, mapping in 2.2 |
-| `views_delta`, `is_baseline` | Calculated columns on `fact_video` | Decided 2026-12-07, see 3.2.1. Basis of B1, G1, G3, G8, G9, D6 |
-| `week_start`, `is_complete_day / week / month` | Calculated columns on `dim_date` | Against the date of B4 (2.1.1), recomputed at every refresh |
-| YouTube link, thumbnail URL | Calculated columns on `dim_video` | 2.2 |
-| Slicer date tables | Disconnected tables per page, see 3.2.2 | The Overview and Posting habits time slicers |
-| M/V list for Insights candidate 3 | Static table typed in Power BI (*Enter data*): `video_id`, short M/V name | The 10 M/Vs listed under 3.4. Fixed for one finding, so not a classification rule and not in `config.py` |
-| Dedicated measure table | `_Measures` | An empty table holding all measures, consistently named |
+| Category group, `group_order`, `category_order` | Columns on `dim_category` | Mapping in 2.2. The order columns sort legends in mapping order (*Sort by column*), not alphabetically or by `priority` |
+| `views_delta`, `is_baseline` | Columns on `fact_video` | 3.2.1. Basis of B1, G1, G2, G8, G9, D6 |
+| `is_complete_month` | Column on `dim_date` | Against the date of B4, for the P1 / P5 medians |
+| Thumbnail URL | Column on `dim_video` | 2.2 |
+| Slicer tables | Disconnected tables | 3.2.2 |
+| M/V list (Insights candidate 3) | Typed table (*Enter data*): `video_id`, short name | The 10 M/Vs in 3.4. One finding only, so not in `config.py` |
+| `_Measures` | Empty table | Holds every measure |
 | Member (v2) | `dim_member` + `bridge_video_member` | Deferred |
 
-No DB change is needed for v1: the category group is a Power BI column and there is no era table (decided 2026-12-03).
+#### 3.2.1 `views_delta` (2026-12-07)
 
-#### 3.2.1 `views_delta`: views gained per snapshot (decided 2026-12-07)
+The as-of rule (2.1.1) in a measure would look up every video's latest snapshot for every day on the axis: too slow on a table growing ~1.7M rows a year. Instead each row stores what it added:
 
-Computing the as-of rule (2.1.1) directly in a measure means, for every day on an axis, finding each of ~1,855 videos' latest snapshot before that day: slow, and `fact_video` grows by ~1.7M rows a year (SPEC §14). Instead each `fact_video` row stores what it added:
+- `views_delta` = `view_count` − the same video's previous non-NULL `view_count`. First row: `view_count` itself. NULL if `view_count` is NULL.
+- `is_baseline` = TRUE on the first row of a video published before go-live (2026-11-19). That delta is views from before the pipeline, not views gained.
 
-- `views_delta` = this row's `view_count` − the same video's previous row with a non-NULL `view_count` (by `snapshot_ts`). On a video's first row: `view_count` itself (counted from 0). NULL when `view_count` is NULL.
-- `is_baseline` = TRUE on a video's first row when `published_at` is before go-live (the first `fact_video` snapshot, 2026-11-19): that delta is the views from before the pipeline existed, not views gained. Videos published after go-live have no baseline row.
+Then:
+- **B1** at T = Σ `views_delta` up to T, baseline included (= each video's latest `view_count`).
+- **G1** for a period = Σ `views_delta` in the period, baseline excluded. A plain sum, so it works by day, month and category. New videos start from 0, deleted videos add 0, small drops are kept, a missed full run moves views to the next day (D2).
 
-Then, summed over any set of videos:
-- **B1** at time T = Σ `views_delta` of all rows with `snapshot_ts` ≤ T (baseline rows included). This is exactly the as-of value: a video's deltas up to T add up to its latest `view_count` ≤ T.
-- **G1** for a period = Σ `views_delta` of the rows in the period, baseline rows excluded. Exactly "as of end − as of end of previous period": a video published in the period starts from 0, a deleted video adds 0, small negative deltas (`is_view_drop`) are kept, a full run missed for a day moves its views to the next day (D2).
-- G1 becomes a plain sum over the active `date_key` relationship, so it works by day / week / month and by category without iterating videos.
+**How:** DAX `OFFSET(-1, <relation>, ORDERBY(fact_video[snapshot_ts_local]), PARTITIONBY(fact_video[video_id]))`. The relation holds only `video_id`, `snapshot_ts_local`, `view_count`, non-NULL rows only; the whole table would create a circular dependency with `is_baseline`. If it is too slow in build step 3: move it to Power Query and accept a slower refresh (no native SQL, 2026-12-08).
 
-Built with a DAX window function (`OFFSET(-1, …, ORDERBY(fact_video[snapshot_ts]), PARTITIONBY(fact_video[video_id]))`); check refresh time in build step 2, and move the column to Power Query if it is too slow. Check: for 3 videos, Σ `views_delta` = latest `view_count`.
+**Checks:** `is_baseline` rows = videos published before go-live; G1 for one day = its SQL query. (Σ `views_delta` = latest `view_count` is true by construction, so it only catches a broken OFFSET.)
 
 #### 3.2.2 Time slicers
 
-What the page shows: a **date range bar** (between slicer) whose two ends are the first and last date in use, and a **dropdown** of shortcuts above it. Picking `This week` shrinks the bar to Monday – today, with its ends at those dates; the bar can then be dragged inside that span. To drag wider, pick `All` / `Full history`. Power BI cannot move a slicer's handles from another slicer, so the dropdown works by limiting which dates the bar has.
+The built-in relative date slicer counts from the clock, not from B4 (2.1.1), so it is not used.
 
-Power BI's relative date slicer counts from the clock, not from B4, so it is not used (2.1.1). Each page instead has:
-- A **shortcut table** (the dropdown): Overview `This week` / `This month` / `This year` / `All`; Posting habits `Last 3 months` / `Last 12 months` / `Full history`.
-- A **bar date table**: calculated table of the dates from the page's first date (Overview 2026-11-20, Posting habits the first upload) to the date of B4, rebuilt at every refresh so the bar's right end is always "today".
-- A **bridge table** (shortcut, date), a calculated table listing each shortcut's dates against the date of B4 (Overview shortcuts start on Monday / the 1st / 1 January, Posting habits shortcuts on the 1st of a month; all end today, 2.1.1); shortcut → bridge → bar dates, so the dropdown filters the bar. Not related to `dim_date`.
-- A measure pair `Period start` / `Period end` = first / last date left in the bar; every page measure filters `dim_date` to that range. G2 (views gained vs previous period) takes its previous range from the same pair.
-- To test when building: after dragging the bar under `All` and then picking `This week`, does the bar jump to this week or keep the dragged range? If it keeps it, the bar's eraser button resets it; note this on the page.
+**Both pages: drag bar + dropdown, built the same way** (Posting habits 2026-12-07, Overview 2026-12-08). Per page:
+- Shortcut table (the dropdown).
+- Bar date table, rebuilt at every refresh, ending on the date of B4.
+- Bridge table (shortcut, date): shortcut → bridge → bar dates, the last relationship **both directions**, so the dropdown limits the dates on the bar (one slicer cannot move another's handles). Not related to `dim_date`.
+- `Period start` / `Period end` = first / last date left on the bar; measures apply them to `dim_date`.
+- Test: drag the bar, then pick another shortcut. If the bar keeps the dragged range, add "reset with the eraser" to the page notes.
 
-### 3.3 Measure list (outline, no DAX yet)
+**Overview.**
+- Shortcuts: `Today` / `This week` / `This month` / `This year` / `All` → the date of B4 / Monday / the 1st / 1 January / 2026-11-20, each to the date of B4. Bar dates from 2026-11-20.
+- The total views KPI, the chart and the table use the period; subscribers do not.
+- G2: if `Period start` / `Period end` equal the shortcut's dates on the bar, the whole previous day / week / month / year; otherwise the same number of days just before. `Previous start` / `Previous end` hold the result, and the KPI shows them.
 
-One row per v1 metric of 2.1; the definitions stay in 2.1 (rewritten as an ID → measure map on 2026-12-07). Analysis-only metrics (V1–V5) are SQL queries for the report, not measures.
+**Posting habits.**
+- Shortcuts: `Last 3 months` / `Last 12 months` / `Full history`. Bar dates from the first upload.
+- P9 ignores the period. No comparison.
+
+### 3.3 Measures (outline, no DAX yet)
+
+Definitions are in 2.1; this table only maps IDs to measures. V1–V5 are SQL queries for the report, not measures. Check each measure in a table visual against a reference SQL query before using it in a chart.
 
 | ID | Measure(s) | Notes |
 |---|---|---|
-| B1 | `Views (latest)` | Σ `views_delta` up to the end of the filter context, baseline rows included (3.2.1) |
-| B2 | `Likes (latest)`, `Comments (latest)`, `Videos without likes / comments` | Phase 4 number check only, not on a page. The last one counts the NULLs left out |
+| B1 | `Views (latest)` | Σ `views_delta` up to the end of the filter context, baseline included |
+| B2 | — | Likes / comments not loaded; SQL check in Phase 4 |
 | B3 | `Subscribers (latest)` | |
 | B4 | `Data as of` | |
-| G1 | `Views gained`, `Views gained 7-day average` | Σ `views_delta` in the period, baseline rows excluded (3.2.1). G5 is this measure on a category axis, no measure of its own. The average is the chart line |
-| G2 | `Views gained vs previous`, `Views gained vs previous %`, `Views gained vs day before %`, `Views gained vs same weekday %` | The first two for the chart header and the table column (shows "new" / blank per 2.1.3), the last two for the day-bar tooltip. Previous range from `Period start` / `Period end` (3.2.2) |
-| G3 | `Views gained 24h`, `Views gained 24h %`, `Views gained 24h vs previous %` | |
+| G1 | `Views gained`, `Views gained 7-day average` | Σ `views_delta` in the period, baseline excluded. G5 = the same measure by category. Average = the 7 days ending each day: the window ignores the time slicer but follows the category slicer; blank outside the period (otherwise the line spans all of `dim_date`); the last point dips (today so far) |
+| G2 | `Views gained vs previous`, `… vs previous %`, `… vs day before %`, `… vs same weekday %` | First two: total views KPI and table column ("new" / blank, 2.1.3). Last two: day-bar tooltip |
 | G7 | `Official M/V share of views gained` | |
 | G8 | `Share of current views gained` | |
 | G9 | `Catalog share`, `Views gained share` | |
-| P1 | `Videos published`, `Median videos per month`, `Official M/V released` | `USERELATIONSHIP` on `published_date_key`. The last one marks months with ≥ 1 Official M/V, ignoring the category slicer |
+| P1 | `Videos published`, `Median videos per month`, `Official M/V released` | `USERELATIONSHIP` on `published_date_key`. `Official M/V released` ignores the category slicer |
 | P2 | `Upload mix %` | |
 | P5 | `Live hours`, `Median live hours per month`, `Lives without times` | The last one counts the lives left out |
-| P6 | `Longest gap (days)`, `Longest gap start`, `Longest gap end` | Start and end for the tooltip |
-| P7 | `Days since last upload` | |
-| P8 | `Median gap (days)` | |
+| P6 | `Longest gap (days)`, `Longest gap start`, `Longest gap end` | Start / end for the tooltip. **P6–P8:** take the upload days ignoring the bar, pair each with the previous one, keep the gaps whose end is in the range. Filtering first would drop the range's first gap and leave P7 blank |
+| P7 | `Days since last upload` | As P6 |
+| P8 | `Median gap (days)` | As P6 |
 | P9 | `Days since last Official M/V` | |
-| D1 | `Hours with data %` + a table of the largest gaps | The gaps table is a DAX calculated table over distinct `fact_channel.snapshot_ts` (gap = next − this), like profiling a |
-| D2 | `Successful full runs`, `Days without a full run` | Per day; 0 flags the day. The second one is the card, with the dates in its tooltip |
+| D1 | `Hours with data %` + largest-gaps table | The table is a calculated table over distinct `fact_channel.snapshot_ts_local` (gap = next − this) |
+| D2 | `Successful full runs`, `Days without a full run` | Per day, 0 flags the day; the card lists the dates in its tooltip |
 | D3 | `Failed runs`, `Peak quota %` | |
 | D4 | `Hours since last full run` | |
 | D5 | `Missed hours (7 days)` | |
 | D6 | `Video views ÷ channel views %` | |
-| — | `Period start`, `Period end` | Helpers for the time slicers (3.2.2) |
-
-Write and check each measure in a table visual before using it in charts, against a reference SQL query (3.5 step 2).
+| — | `Period start`, `Period end`, `Previous start`, `Previous end` | Slicer helpers (3.2.2); the last two only on Overview |
 
 ### 3.4 Page layouts (wireframes)
 
 **1. Overview**
 ```
-Slicers: time = date range bar + dropdown (this week / this month / this year / all; chart + table only), category (chart, table, total views + 24h change; not subscribers or days since last M/V)
-[Subscribers] [Total views, +views (+%) last 24h (rolling), ▲% vs previous 24h] [Days since last Official M/V]
-[Header: +views in the range · ▲% vs the previous range of the same length (today so far included)]
-[Columns: views gained / day + 7-day rolling average line; no "in progress" label]
-[Top 10 videos by views gained: thumbnail | title | +views | vs previous period | % of current views gained | YouTube link]
+Slicers: time = drag bar + dropdown (today / this week / this month / this year / all), as on page 2; category
+[Subscribers (no slicer)] [Total views = views gained in the period and categories; under it: ▲% vs <previous dates>]
+[Columns: views gained per day of the period, selected categories + 7-day average line]
+[Top 10 videos by views gained (both slicers): thumbnail | title | +views | vs previous period | % of current views gained]
 ```
 
 **2. Posting habits on the official YouTube channel**
 ```
-Slicers: publish date = date range bar + dropdown (3 months / 12 months / full history), category
+Slicers: publish date = drag bar + dropdown (3 months / 12 months / full history), category
 [KPI: median videos/month] [KPI: median live hours/month] [KPI: days since last Official M/V (ignores slicers)]
-[Stacked column: videos per month × category group + median line + Official M/V month markers; tooltip: live hours]  ← main chart
-[100% stacked column: upload mix per year]   [Matrix group ▸ category: videos | median gap | longest gap (tooltip: start–end dates) | current gap]
-Note: over the full history the median mixes three posting regimes; only videos still public; Weverse not included; Shorts - Clip detected by show hashtags only
+[Stacked columns: videos per month × category group + median line + Official M/V months marked; tooltip: live hours]  ← main chart
+[100% stacked columns: upload mix per year]   [Matrix group ▸ category: videos | median gap | longest gap (tooltip: dates) | current gap]
+Note: full-history median mixes three posting regimes; videos still public only; no Weverse; Shorts - Clip found by show hashtags only
 ```
 
 **3. Data & pipeline health**
 ```
 No slicers
 [KPI: data as of] [KPI: last successful full run, x h ago (flag > 13h)] [KPI: missed hours, last 7 days]
-[Text: source, frequency, limitations, data quality checks (same as the README)]
-[Text: classification check, 0 clear errors in a 150-video sample (profiling m)]
-[Card: hours with data since go-live]  [Table: largest snapshot gaps]  [Card: days without a successful full run since go-live, with their dates]  [Card: failed / partial runs (7 days, since go-live)]  [Card: peak daily quota, % of 10,000]  [Card: video views ÷ channel views, normally ~78.5%]
+[Text: source, frequency, limitations, data quality (as in the README); classification check: 0 clear errors in 150 videos]
+[Card: hours with data since go-live] [Table: largest snapshot gaps] [Card: days without a successful full run, dates in tooltip]
+[Card: failed / partial runs (7 days, since go-live)] [Card: peak daily quota, % of 10,000] [Card: video ÷ channel views, normally ~78.5%]
 ```
 
 **4. Insights**
 ```
-No slicers; each chart has fixed filters and a fixed period. The period's end is a date typed into the measure, never B4,
-so a later refresh does not change the chart and a screenshot can be reproduced
-One block per finding: [headline sentence] + [one chart] + [one line on method / limit, with the "as of" date]
+No slicers. Each chart has fixed filters and a period end typed into the measure (not B4), so a screenshot can be reproduced.
+One block per finding: headline + one chart + one method / limit line with its "as of" date.
 Candidates:
  1. Posting halved in August 2025, when the content cut from lives stopped.
-    Three regimes: ~25 videos a month until May 2024, a median of 56 from June 2024 to July 2025 (the era of Shorts cut from lives),
-    and 27 since August 2025 apart from comeback months (82 in April and October 2026). Mid-August 2025 the channel stopped cutting
-    its lives into Shorts (last 2025-08-13) and into weekly highlight videos (last 2025-08-18); its Shorts became dance challenges,
-    collaborations and promo, and total Shorts had already halved. During 2025 it also ended LASSGO PLAVE (February) and PL:RADIO (July).
-    Chart: videos per month × category group (P1), the three regimes marked (profiling k, l, o, p, checked by reading titles).
-    Before publishing: check that the stopped series account for most of the drop (the headline describes what changed, not why, 0.5),
-    and check survivorship with past video counts (2.1.1): early years may be undercounted
- 2. Where daily views come from: content types, Official M/V share, share of catalog vs share of views gained (Q1b, G5, G7, G9).
-    Data only from 2026-11-20, so the headline states its period and whether a comeback falls in it (e.g. "over 4 weeks with no
-    comeback, …"). Method line: Shorts views count every replay (2.1.1), so the Shorts share of views is inflated
- 3. Gaps between M/Vs (공백기, chosen 2026-12-07). Draft headline: since debut the channel has released an M/V about every 5 months
-    (median 154 days, 133–186), until Flame and Star Trace came 39 days apart in autumn 2026.
-    M/Vs = the 10 Official M/V videos titled "M/V", listed by hand on 2026-12-07 (below); Lyric Videos and Special Videos are left out,
-    so this is not P9's definition. All 10 count, Japanese and collaboration releases included (decided 2026-12-07).
-    The list is fixed for this finding, not a classification rule, so nothing goes into config.py. Chart: one bar per gap, labelled
-    with the two M/Vs. Data: dim_video, full history. Gaps in days between Vietnam publish dates. A gap between M/Vs, not between
-    comebacks: fans may count 공백기 from the end of promotions
+    ~25 videos/month until May 2024, median 56 from June 2024 to July 2025, 27 since August 2025 (comeback months: 82).
+    Mid-August 2025 the Shorts cut from lives (last 2025-08-13) and the weekly highlights (last 2025-08-18) stopped;
+    LASSGO PLAVE (February) and PL:RADIO (July) had already ended in 2025.
+    Chart: videos per month × category group (P1), the three regimes marked (profiling k, l, o, p).
+    Before publishing: check the stopped series explain most of the drop, and check survivorship (2.1.1).
+ 2. Where daily views come from: by content type, Official M/V share, catalog share vs views share (Q1b, G5, G7, G9).
+    Data only from 2026-11-20, so the headline names its period and whether it includes a comeback.
+    Method line: Shorts views count every replay, so their share is inflated.
+ 3. Gaps between M/Vs (공백기). Headline: an M/V about every 5 months since debut (median ~160 days, 133–186, first 8 gaps),
+    until Flame and Star Trace came 39 days apart in autumn 2026. (All 9 gaps: median 154, 39–186.)
+    M/Vs = the 10 videos titled "M/V" below, Japanese and collaborations included; Lyric / Special Videos left out, so not P9's definition.
+    Chart: one bar per gap, labelled with its two M/Vs; days between Vietnam publish dates.
+    Limit: fans may count 공백기 from the end of promotions, not from the M/V.
 ```
 M/Vs for candidate 3 (Vietnam publish date, days since the previous one):
 
@@ -623,22 +626,22 @@ M/Vs for candidate 3 (Vietnam publish date, days since the previous one):
 | 2026-10-12 | Star Trace | 39 |
 
 ### 3.5 Build order
-1. **Check the Service first:** sign in to Power BI Service with the school account; publish an empty report with one `fact_channel` table and run a refresh from the Service. Confirms the school allows Power BI and that the Supabase pooler needs no gateway (0.4) before anything is built on it.
-2. Connect Power BI Desktop with `powerbi_reader`, load tables (UTC → UTC+7 in Power Query, no `tags`, 3.1), set up relationships, check cardinality.
-3. Add calculated columns (3.2, `views_delta` first, with its check in 3.2.1), period tables + `_Measures`; check each measure in a table visual against a reference SQL query. DATA_PROFILING.md already has a, j, l (D1, video count, P1); first add queries for G1 for one day, G3, P5, P8 for one category and D4.
-4. Build page 2 (posting habits) then page 1 (overview): page 2 first because it only needs `dim_video` (no `views_delta`, no as-of), so it is the easier start.
-5. Page 3 → page 4 (Insights, written last from what the other pages show).
-6. Unify the theme: fixed color per category group, number formatting (1.2M); check Vietnam time on every axis.
-7. Publish to My workspace, enter the `powerbi_reader` credentials, set the scheduled refresh (08:30, 16:30, 00:30, time zone UTC+07:00), turn off persistent filters, turn on refresh-failure emails. After a week, check Supabase egress.
+1. **Check the Service first:** sign in with the school account, publish a report with only `fact_channel`, refresh it from the Service. Proves Power BI is allowed and no gateway is needed (0.4).
+2. Connect Desktop as `powerbi_reader`; load the 3.1 columns in Vietnam time; set relationships; check cardinality.
+3. Calculated columns (`views_delta` first, with the 3.2.1 checks), slicer tables, `_Measures`. Check measures against SQL: DATA_PROFILING.md has a, j, l (D1, video count, P1); add G1 for one day and one week, P5, P8 for one category, D4.
+4. Page 2, then page 1 (page 2 needs only `dim_video` and B4, no `views_delta`, so it is the easier start).
+5. Page 3, then page 4 (Insights last, from what the other pages show).
+6. Theme: one color per category group, number format (1.2M), Vietnam time on every axis.
+7. Publish to My workspace: credentials, refresh at 08:30 / 16:30 / 00:30 (time zone UTC+07:00), persistent filters off, failure emails on. Check Supabase egress after a week.
 
 ---
 
 ## Phase 4 (added) — QA and publish
 
-- **Number check:** pick 3–5 videos, compare views/likes on YouTube with `Views (latest)` right after a refresh (≤ 1h lag is acceptable).
+- **Number check:** pick 3–5 videos, compare views on YouTube with `Views (latest)` right after a refresh, and likes with a SQL query (B2, not loaded in Power BI); ≤ 1h lag is acceptable.
 - **Logic check:** all-time `Videos published` = row count of `dim_video`; deltas never sum cumulative values.
 - **Total video views / channel views:** should be around 78–79%. If the ratio drops suddenly, recheck the pipeline (missing videos, failed batch) or whether a video was just deleted/made private.
-- **Filter check:** each slicer affects the intended pages/charts; the video table's YouTube links open the right videos.
+- **Filter check:** each slicer affects the intended pages/charts.
 - **Wording:** each page's title is its main question, with a short limitations note.
 - **Portfolio (README + screenshots + analysis report, see 0.4):** screenshot each page, README "Insights" section = the Insights page's screenshot and its headline sentences, nothing else (decided 2026-12-07: the Insights page is the single source of findings, so the README and the report never restate them in other words), README "Data quality" section (channel vs video views gap and its likely cause, classification check, pipeline reliability), analysis report for the deeper questions (C1–C5), linking to the Insights page for the v1 findings.
 - Update the README according to what was decided, and SPEC §12 again if the build changes anything (updated 2026-12-07).
@@ -656,3 +659,9 @@ M/Vs for candidate 3 (Vietnam publish date, days since the previous one):
 7. ~~What is "today"?~~ Decided 2026-12-07: the Vietnam date of B4 (data as of), never the clock (2.1.1).
 8. ~~Compare the current, unfinished period?~~ Decided 2026-12-07: yes, as it is so far vs the full previous period, no "in progress" label (2.1.1). Refresh 3 a day (08:30, 16:30, 00:30), persistent filters off (0.4).
 9. ~~Overview time shortcuts?~~ Decided 2026-12-07: calendar periods (this week / this month / this year / all), each vs the whole previous period (2.1.1).
+10. ~~Time zone in Power BI?~~ Decided 2026-12-08: every timestamp converted to Vietnam time at load, shown and calculated in Vietnam time (3.1).
+11. ~~Supabase egress?~~ Decided 2026-12-08: reaching the free limit around March 2027 is accepted; only the needed columns are loaded (3.1, 0.4).
+12. ~~`views_delta` too slow in DAX?~~ Decided 2026-12-08: fall back to Power Query and accept a slower refresh; no native SQL query (3.2.1).
+13. ~~Phase 3 review simplifications?~~ Decided 2026-12-08: Overview time slicer is the dropdown only (reversed in 15), Posting habits keeps the bar (3.2.2); P6 in whole days like P7 / P8; B4 from `fact_video`; `week_start`, `is_complete_day` and `is_complete_week` dropped; sort columns for category groups (3.2).
+14. ~~Overview KPI and time slicer?~~ Decided 2026-12-08: total views = views gained in the selected period and categories (G1) vs the previous period (G2), not the cumulative total (B1); the rolling 24h change (G3) is dropped; `Today` added to the dropdown; no YouTube link column (title only).
+15. ~~Same time slicer on both pages?~~ Decided 2026-12-08: Overview gets the drag bar + dropdown of page 2. A dragged range is compared with the same number of days just before it, and the KPI names the dates compared (2.1.1, 3.2.2).
