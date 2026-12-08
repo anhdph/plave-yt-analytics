@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "plave-yt-analytics"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "a91fe2f8-cde6-48da-bb6e-d38f73541323"
+  }
+}

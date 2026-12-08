@@ -1,0 +1,15 @@
+relationship 5ccb24a5-8cbd-42aa-86cc-ef9372e401cc
+	joinOnDateBehavior: datePartOnly
+	fromColumn: 'plave fact_channel'.snapshot_ts
+	toColumn: LocalDateTable_694bbab7-648c-47b8-be4c-a7b30a441e19.Date
+
+relationship 2d2e397f-8f76-48b9-b4fc-072e43af6ddb
+	joinOnDateBehavior: datePartOnly
+	fromColumn: 'plave fact_channel'.snapshot_ts_local
+	toColumn: LocalDateTable_3b24ce8f-0cec-4b67-b058-39df4cb67ccc.Date
+
+relationship 06faa21a-cb9d-48d2-9938-86b3282c6fa9
+	joinOnDateBehavior: datePartOnly
+	fromColumn: 'plave fact_channel'.fetched_at
+	toColumn: LocalDateTable_2903cf81-831d-4a06-8997-f11f9d3aa2ae.Date
+

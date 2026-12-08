@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "plave-yt-analytics"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "a152e68c-b184-49a1-b35a-e615fd303e7f"
+  }
+}

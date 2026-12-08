@@ -22,3 +22,8 @@ htmlcov/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Power BI (keep the .pbip text files; data and local settings stay out)
+*.pbix
+**/.pbi/cache.abf
+**/.pbi/localSettings.json

@@ -1,0 +1,23 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	sourceQueryCulture: en-US
+	valueFilterBehavior: independent
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation __PBI_TimeIntelligenceEnabled = 1
+
+annotation PBI_QueryOrder = ["plave fact_channel"]
+
+annotation PBI_ProTooling = ["DevMode"]
+
+ref table 'plave fact_channel'
+ref table DateTableTemplate_f424b332-c9ac-4cc2-b18c-dfc9dfaa1b0d
+ref table LocalDateTable_694bbab7-648c-47b8-be4c-a7b30a441e19
+ref table LocalDateTable_3b24ce8f-0cec-4b67-b058-39df4cb67ccc
+ref table LocalDateTable_2903cf81-831d-4a06-8997-f11f9d3aa2ae
+
+ref cultureInfo en-US
+

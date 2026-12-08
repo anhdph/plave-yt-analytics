@@ -15,7 +15,8 @@ This is a portfolio project: the pipeline must run automatically 24/7 (even when
   - Copy the exact Session pooler string from Supabase dashboard -> Connect.
 - Orchestration: GitHub Actions (hourly cron). Do NOT use Airflow or Docker.
 - BI: Power BI Desktop to build (Import mode), published to My workspace in Power BI Service (school account) with scheduled
-  refresh (3 a day: 08:30, 16:30, 00:30 Vietnam time); built-in PostgreSQL connector, via the same Session pooler host.
+  refresh through an On-premises data gateway (standard mode) on my PC, 3 a day (10:30, 16:30, 21:30 Vietnam time); built-in PostgreSQL connector, via the same
+  Session pooler host.
 - Secrets: GitHub Secrets `YOUTUBE_API_KEY`, `DATABASE_URL`. Local development uses `.env` (in `.gitignore`, never committed).
   - `DATABASE_URL` format: `postgresql+psycopg://postgres.<project_ref>:<password>@<pooler-host>:5432/postgres?sslmode=require`
 
@@ -312,8 +313,11 @@ CREATE TABLE fact_channel (
 
 ## 12. Power BI (Import mode, scheduled refresh)
 - Connect with the PostgreSQL connector to the Session pooler host, port 5432, database `postgres`, SSL on, user `powerbi_reader.<ref>`. Test the connection early (step 2).
-- Built in Power BI Desktop, published to My workspace in Power BI Service (school account, private), scheduled refresh 3 times
-  a day (08:30, 16:30, 00:30 Vietnam time; persistent filters off) with the same `powerbi_reader` credentials. If the Service cannot connect, fall back to Desktop with manual refresh.
+- Supabase's certificate is signed by its own CA: install it (`prod-ca-2021.crt`) in the Windows trusted root store for
+  Desktop. The Service cannot trust it, so its refresh goes through an On-premises data gateway (standard mode) on my PC,
+  with the CA in `LocalMachine\Root`; refresh works only while the PC is on (details: DASHBOARD_PLANNING.md 0.4).
+- Built in Power BI Desktop, published to My workspace in Power BI Service (school account, private), scheduled refresh through
+  the gateway at hours the PC is on (persistent filters off) with the same `powerbi_reader` credentials. If the Service cannot connect, fall back to Desktop with manual refresh.
 - Load tables directly from schema `plave`.
 - Detailed design (metric dictionary, pages, wireframes): `docs/DASHBOARD_PLANNING.md`. This section is the summary;
   if the two disagree, the planning doc wins and this section is updated.
@@ -375,8 +379,9 @@ CREATE TABLE fact_channel (
 - No historical data before the pipeline's first run; velocity metrics (analysis report) only for videos published afterwards.
 - GitHub cron can be delayed or skipped; snapshots are not guaranteed every hour.
 - Power BI Import mode refreshes on a schedule (3 a day; 8 allowed, fewer to keep Supabase egress low: each refresh
-  downloads all of `fact_video`), so the dashboard lags the pipeline by up to ~8h;
-  Power BI Service needs a work or school account.
+  downloads all of `fact_video`), so the dashboard lags the pipeline by up to ~6h in the day and ~13h overnight;
+  Power BI Service needs a work or school account. Refresh goes through a gateway on my PC, so it fails while the PC
+  is off (the Service turns scheduled refresh off after 4 failures in a row).
 - Supabase free tier: 500 MB. **Storage is the main long-term limit** (measured 2026-12-01, after 12 days):
   - `fact_video` ~4,650 rows/day (old tier ~1,800 videos x 2 full runs + recent tier and Official M/V hourly),
     ~190 bytes/row incl. indexes -> ~0.9 MB/day, **~320 MB/year**. Other tables are negligible (< 2 MB/year).

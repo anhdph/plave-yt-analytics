@@ -1,0 +1,56 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.15.0/schema.json",
+  "name": "faed2ecb02b938599ca9",
+  "position": {
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "height": 192,
+    "width": 288,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "cardVisual",
+    "query": {
+      "queryState": {
+        "Data": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "plave fact_channel"
+                    }
+                  },
+                  "Property": "Measure"
+                }
+              },
+              "queryRef": "plave fact_channel.Measure",
+              "nativeQueryRef": "Measure"
+            }
+          ]
+        }
+      }
+    },
+    "drillFilterOtherVisuals": true
+  },
+  "filterConfig": {
+    "filters": [
+      {
+        "name": "0324c5139aa501c0309c",
+        "field": {
+          "Measure": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "plave fact_channel"
+              }
+            },
+            "Property": "Measure"
+          }
+        },
+        "type": "Advanced"
+      }
+    ]
+  }
+}

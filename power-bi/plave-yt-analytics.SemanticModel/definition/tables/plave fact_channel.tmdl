@@ -1,0 +1,113 @@
+table 'plave fact_channel'
+	lineageTag: 061d8f45-b285-475f-b0cc-91e6f87c9408
+
+	measure Measure = COUNTROWS('plave fact_channel')
+		formatString: 0
+		lineageTag: 09827173-3087-4b42-9afc-95dc7241686b
+
+	column channel_id
+		dataType: string
+		lineageTag: d411f6a1-5e18-42e6-adb2-8c7045989c95
+		summarizeBy: none
+		sourceColumn: channel_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column snapshot_ts
+		dataType: dateTime
+		formatString: General Date
+		lineageTag: 1d7f169d-1615-4062-9cad-e36186ee205a
+		summarizeBy: none
+		sourceColumn: snapshot_ts
+
+		variation Variation
+			isDefault
+			relationship: 5ccb24a5-8cbd-42aa-86cc-ef9372e401cc
+			defaultHierarchy: LocalDateTable_694bbab7-648c-47b8-be4c-a7b30a441e19.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+	column snapshot_ts_local
+		dataType: dateTime
+		formatString: General Date
+		lineageTag: a8fcea9a-31bd-438a-bce0-b92bdf163afe
+		summarizeBy: none
+		sourceColumn: snapshot_ts_local
+
+		variation Variation
+			isDefault
+			relationship: 2d2e397f-8f76-48b9-b4fc-072e43af6ddb
+			defaultHierarchy: LocalDateTable_3b24ce8f-0cec-4b67-b058-39df4cb67ccc.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+	column date_key
+		dataType: int64
+		formatString: 0
+		lineageTag: fd3afa7a-0d3f-44b6-a67d-04240ef0472b
+		summarizeBy: sum
+		sourceColumn: date_key
+
+		annotation SummarizationSetBy = Automatic
+
+	column fetched_at
+		dataType: dateTime
+		formatString: General Date
+		lineageTag: 90f74cb1-24c1-4984-bedd-5a3f4ef7b98a
+		summarizeBy: none
+		sourceColumn: fetched_at
+
+		variation Variation
+			isDefault
+			relationship: 06faa21a-cb9d-48d2-9938-86b3282c6fa9
+			defaultHierarchy: LocalDateTable_2903cf81-831d-4a06-8997-f11f9d3aa2ae.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+	column subscriber_count
+		dataType: int64
+		formatString: 0
+		lineageTag: a2514f3e-7901-41e5-aec2-1069ba89433d
+		summarizeBy: sum
+		sourceColumn: subscriber_count
+
+		annotation SummarizationSetBy = Automatic
+
+	column view_count
+		dataType: int64
+		formatString: 0
+		lineageTag: 46c0ab69-5458-4a66-addb-51cc6b5957e6
+		summarizeBy: sum
+		sourceColumn: view_count
+
+		annotation SummarizationSetBy = Automatic
+
+	column video_count
+		dataType: int64
+		formatString: 0
+		lineageTag: bcdb011e-25a9-403e-a949-84effdb4018b
+		summarizeBy: sum
+		sourceColumn: video_count
+
+		annotation SummarizationSetBy = Automatic
+
+	column run_id
+		dataType: int64
+		formatString: 0
+		lineageTag: d2749821-9d5c-4f3f-af90-8f27f2dea854
+		summarizeBy: sum
+		sourceColumn: run_id
+
+		annotation SummarizationSetBy = Automatic
+
+	partition 'plave fact_channel' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("aws-1-ap-northeast-1.pooler.supabase.com:5432", "postgres"),
+				    plave_fact_channel = Source{[Schema="plave",Item="fact_channel"]}[Data]
+				in
+				    plave_fact_channel
+
+	annotation PBI_ResultType = Table
+

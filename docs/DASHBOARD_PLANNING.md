@@ -77,9 +77,9 @@ Note on Q2: "too little" is a judgment; the dashboard only provides numbers for 
 | Aspect | Detail |
 |---|---|
 | Who can view | Only me: My workspace is private, nothing is shared or published to the web |
-| Data freshness | Scheduled refresh **3 times a day: 08:30, 16:30, 00:30 Vietnam time** (decided 2026-12-07; schedule time zone set to UTC+07:00), each just after the :17 pipeline run. The licence allows 8; 3 keeps Supabase egress low, since every Import refresh downloads the whole of `fact_video` again. Estimate (2026-12-08, ~120 bytes per row): ~1 GB/month now, growing with the table, so a ~5 GB/month free egress limit (to check) is reached around March 2027. Accepted; only the needed columns are loaded (3.1), and actual egress is measured after the first week. The dashboard lags the pipeline by up to ~8h. **Persistent filters are off** (report settings), so every visit starts from the default slicers instead of yesterday's dragged range. Every "today" and "last N days" is anchored to B4 (data as of), not the clock, so a late or failed refresh never shows empty days (2.1.1) |
+| Data freshness | Scheduled refresh **3 times a day: 10:30, 16:30, 21:30 Vietnam time** (decided 2026-12-08, was 08:30 / 16:30 / 00:30; schedule time zone set to UTC+07:00), each just after the :17 pipeline run, inside the hours the PC is on (10:00–22:00). **Refresh goes through the gateway on my PC (Connection row), so it only succeeds while the PC is on:** a missed refresh is harmless, but the Service turns scheduled refresh off after 4 failures in a row, i.e. after a little over a day with the PC off. Failure emails are on; re-enable the schedule after such a break. The licence allows 8; 3 keeps Supabase egress low, since every Import refresh downloads the whole of `fact_video` again. Estimate (2026-12-08, ~120 bytes per row): ~1 GB/month now, growing with the table, so a ~5 GB/month free egress limit (to check) is reached around March 2027. Accepted; only the needed columns are loaded (3.1), and actual egress is measured after the first week. The dashboard lags the pipeline by up to ~6h in the day and ~13h overnight (21:30 → 10:30). **Persistent filters are off** (report settings), so every visit starts from the default slicers instead of yesterday's dragged range. Every "today" and "last N days" is anchored to B4 (data as of), not the clock, so a late or failed refresh never shows empty days (2.1.1) |
 | Cost / account | Free; Power BI Service needs a work or school account (a personal Gmail / Outlook cannot sign up), so the school account is used. Check in build step 1 that the school allows Power BI sign-in. If the account is closed later (e.g. after graduation), the report is republished from the `.pbip` in git |
-| Connection | PostgreSQL connector → Supabase Session pooler, user `powerbi_reader` (read-only); the same credentials are entered once in the Service for the scheduled refresh. Supabase is a cloud source, so no gateway should be needed: checked in build step 1. If the Service cannot connect, fall back to Desktop with manual refresh (the B4 anchoring keeps that correct too) |
+| Connection | PostgreSQL connector → Supabase Session pooler, user `powerbi_reader` (read-only), encrypted. Supabase signs its certificate with its own CA, which Windows and the Power BI Service do not trust ("The remote certificate is invalid…"). **Desktop:** Supabase's CA (`prod-ca-2021.crt`, Project Settings → Database → SSL Configuration) installed in the Windows trusted root store. **Service** (build step 1, 2026-12-08): a direct cloud refresh fails, even with encryption off, and the Service has no way to add a CA ([Supabase KB](https://supabase.com/kb/troubleshooting/powerbi-service-error-the-remote-certificate-is-invalid-according-to-the-validation-procedure-640a98)). Fixed with an **On-premises data gateway, standard mode** (free) on my PC: the CA in `LocalMachine\Root` (the gateway runs as a Windows service), a PostgreSQL connection on the gateway, and the semantic model mapped to it in *Gateway and cloud connections*. Personal mode does not work: the Service treats Supabase as a cloud source and never routes it through a personal gateway. Refresh completed. Gateway recovery key kept outside the repo. If the gateway stops being practical, fall back to Desktop with manual refresh (the B4 anchoring keeps that correct too) |
 | Portfolio | **README + screenshots + analysis report.** Recruiters never open the dashboard; the `.pbix` is not published |
 | Source in git | Saved as a Power BI Project (`.pbip`): model + report as text (TMDL/JSON), so the DAX is readable and diffable on GitHub. No data (`.pbi/cache.abf` stays git-ignored) and no credentials; check `.gitignore` and grep for secrets before the first commit. May need enabling in Options → Preview features |
 
@@ -110,7 +110,7 @@ Note on Q2: "too little" is a judgment; the dashboard only provides numbers for 
 - Transform: validate, repair API zero glitches, flag `is_view_drop`, classify into 15 categories (`config.py`). `snapshot_ts` = run start floored to the hour; `date_key` is in **Vietnam time (UTC+7)**.
 - Load: upsert into Supabase (PostgreSQL), schema `plave`, as **cumulative** snapshots. No deltas are stored. Re-running in the same hour overwrites (idempotent). `dim_video` is overwritten with the latest metadata; deleted/private videos just stop getting rows.
 - Every run writes one `run_log` row (`success` / `partial` / `failed`).
-- Power BI reads with the read-only `powerbi_reader` user, **Import mode, scheduled refresh in Power BI Service** (3 a day, 0.4): the dashboard is only as fresh as its last refresh.
+- Power BI reads with the read-only `powerbi_reader` user, **Import mode, scheduled refresh in Power BI Service through a gateway on my PC** (0.4): the dashboard is only as fresh as its last refresh.
 
 ```mermaid
 flowchart LR
@@ -134,7 +134,7 @@ flowchart LR
         RL["run_log"]
     end
 
-    PBI["Power BI Service (My workspace)<br/>Import mode · scheduled refresh<br/>user powerbi_reader"]
+    PBI["Power BI Service (My workspace)<br/>Import mode · scheduled refresh<br/>via gateway on my PC · user powerbi_reader"]
 
     CJ --> PLAN
     GS -.-> PLAN
@@ -626,13 +626,13 @@ M/Vs for candidate 3 (Vietnam publish date, days since the previous one):
 | 2026-10-12 | Star Trace | 39 |
 
 ### 3.5 Build order
-1. **Check the Service first:** sign in with the school account, publish a report with only `fact_channel`, refresh it from the Service. Proves Power BI is allowed and no gateway is needed (0.4).
+1. ~~**Check the Service first**~~ Done 2026-12-08: the school account can use Power BI; refresh from the Service works only through a standard-mode gateway on my PC (0.4, Connection).
 2. Connect Desktop as `powerbi_reader`; load the 3.1 columns in Vietnam time; set relationships; check cardinality.
 3. Calculated columns (`views_delta` first, with the 3.2.1 checks), slicer tables, `_Measures`. Check measures against SQL: DATA_PROFILING.md has a, j, l (D1, video count, P1); add G1 for one day and one week, P5, P8 for one category, D4.
 4. Page 2, then page 1 (page 2 needs only `dim_video` and B4, no `views_delta`, so it is the easier start).
 5. Page 3, then page 4 (Insights last, from what the other pages show).
 6. Theme: one color per category group, number format (1.2M), Vietnam time on every axis.
-7. Publish to My workspace: credentials, refresh at 08:30 / 16:30 / 00:30 (time zone UTC+07:00), persistent filters off, failure emails on. Check Supabase egress after a week.
+7. Publish to My workspace, mapped to the gateway connection; refresh at 10:30 / 16:30 / 21:30 (time zone UTC+07:00; 0.4), persistent filters off, failure emails on. Check Supabase egress after a week.
 
 ---
 
@@ -657,7 +657,7 @@ M/Vs for candidate 3 (Vietnam publish date, days since the previous one):
 5. ~~Agree to add `dim_era` + category group to the DB?~~ Decided 2026-12-03: no DB change. SPEC §12 (pages, model) updated on 2026-12-07.
 6. ~~How to compute views gained fast?~~ Decided 2026-12-07: `views_delta` calculated column on `fact_video` (3.2.1).
 7. ~~What is "today"?~~ Decided 2026-12-07: the Vietnam date of B4 (data as of), never the clock (2.1.1).
-8. ~~Compare the current, unfinished period?~~ Decided 2026-12-07: yes, as it is so far vs the full previous period, no "in progress" label (2.1.1). Refresh 3 a day (08:30, 16:30, 00:30), persistent filters off (0.4).
+8. ~~Compare the current, unfinished period?~~ Decided 2026-12-07: yes, as it is so far vs the full previous period, no "in progress" label (2.1.1). Refresh 3 a day (now 10:30, 16:30, 21:30, decision 16), persistent filters off (0.4).
 9. ~~Overview time shortcuts?~~ Decided 2026-12-07: calendar periods (this week / this month / this year / all), each vs the whole previous period (2.1.1).
 10. ~~Time zone in Power BI?~~ Decided 2026-12-08: every timestamp converted to Vietnam time at load, shown and calculated in Vietnam time (3.1).
 11. ~~Supabase egress?~~ Decided 2026-12-08: reaching the free limit around March 2027 is accepted; only the needed columns are loaded (3.1, 0.4).
@@ -665,3 +665,4 @@ M/Vs for candidate 3 (Vietnam publish date, days since the previous one):
 13. ~~Phase 3 review simplifications?~~ Decided 2026-12-08: Overview time slicer is the dropdown only (reversed in 15), Posting habits keeps the bar (3.2.2); P6 in whole days like P7 / P8; B4 from `fact_video`; `week_start`, `is_complete_day` and `is_complete_week` dropped; sort columns for category groups (3.2).
 14. ~~Overview KPI and time slicer?~~ Decided 2026-12-08: total views = views gained in the selected period and categories (G1) vs the previous period (G2), not the cumulative total (B1); the rolling 24h change (G3) is dropped; `Today` added to the dropdown; no YouTube link column (title only).
 15. ~~Same time slicer on both pages?~~ Decided 2026-12-08: Overview gets the drag bar + dropdown of page 2. A dragged range is compared with the same number of days just before it, and the KPI names the dates compared (2.1.1, 3.2.2).
+16. ~~Service cannot trust Supabase's certificate?~~ Decided 2026-12-08: refresh through an On-premises data gateway (standard mode) on my PC, so it works only while the PC is on; refresh at 10:30, 16:30, 21:30, inside the hours the PC is on (0.4).
